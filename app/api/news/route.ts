@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { proxyToFastApi } from "@/lib/fastapiProxy";
 import { FALLBACK_NEWS_ITEMS, type NewsApiResponse, type NewsArticle } from "@/lib/news";
 
 export const dynamic = "force-dynamic";
@@ -156,6 +157,9 @@ async function fetchSingleFeed(feed: FeedSource): Promise<NewsArticle[]> {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const bypassCache = searchParams.get("refresh") === "1";
+
+  const proxied = await proxyToFastApi(`/api/news?refresh=${bypassCache ? 1 : 0}`);
+  if (proxied) return proxied;
 
   const now = Date.now();
   if (!bypassCache && cachedPayload && now - cachedPayload.fetchedAt < CACHE_TTL_MS) {
