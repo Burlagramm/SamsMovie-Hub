@@ -1,4 +1,8 @@
 {
   "name": "SamsMovie Hub",
-  "description": "Minimal editorial cinema showcase with TMDB movie discovery, live search, user reviews, Framer Motion transitions, subtle Three.js 3D atmosphere, and dark mode."
+  "description": "Minimal editorial cinema showcase with TMDB movie discovery, live search, user reviews, Framer Motion transitions, subtle Three.js 3D atmosphere, and dark mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
