@@ -1,0 +1,342 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Loader2, Search, X } from "lucide-react";
+import type { CatalogResponse, Movie, MovieCategory } from "@/lib/types";
+import { CURATED_GENRES } from "@/lib/curatedCatalog";
+import {
+  deduplicateMovies,
+  movieMatchesGenreLabel,
+  rankAndFilterMovies,
+} from "@/lib/searchRanking";
+import type { NavOrigin } from "@/lib/storage";
+import { FilmCard } from "./FilmCard";
+
+interface CategoryTab {
+  value: MovieCategory;
+  label: string;
+}
+
+interface CatalogBrowseClientProps {
+  title: string;
+  description: string;
+  eyebrow: string;
+  categories: CategoryTab[];
+  initialCategory: MovieCategory;
+  initialData: CatalogResponse;
+  initialQuery?: string;
+  from: NavOrigin;
+  filterMediaType?: "movie" | "tv" | "all";
+  layoutId: string;
+}
+
+export function CatalogBrowseClient({
+  title,
+  description,
+  eyebrow,
+  categories,
+  initialCategory,
+  initialData,
+  initialQuery = "",
+  from,
+  filterMediaType = "all",
+  layoutId,
+}: CatalogBrowseClientProps) {
+  const [category, setCategory] = useState<MovieCategory>(initialCategory);
+  const [genre, setGenre] = useState<string>("All");
+  const [query, setQuery] = useState<string>(initialQuery);
+  const [page, setPage] = useState<number>(initialData.page);
+  const [movies, setMovies] = useState<Movie[]>(
+    initialQuery
+      ? rankAndFilterMovies(initialData.results, initialQuery)
+      : deduplicateMovies(initialData.results)
+  );
+  const catalogPoolRef = useRef<Movie[]>(deduplicateMovies(initialData.results));
+  const isFirstRenderRef = useRef(true);
+  const [totalPages, setTotalPages] = useState<number>(initialData.totalPages);
+  const [source, setSource] = useState<"tmdb" | "curated">(initialData.source);
+  const [loading, setLoading] = useState<boolean>(false);
+  const debounceRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const fetchResults = useCallback(
+    async (opts: { q: string; cat: MovieCategory; gen: string; pg: number }) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setLoading(true);
+      try {
+        const trimmed = opts.q.trim();
+        const url = trimmed
+          ? `/api/tmdb/search?q=${encodeURIComponent(trimmed)}&page=${opts.pg}`
+          : `/api/tmdb/discover?category=${opts.cat}&genre=${encodeURIComponent(opts.gen)}&page=${opts.pg}`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) return;
+        const data: CatalogResponse = await res.json();
+
+        let incoming = data.results;
+        if (filterMediaType !== "all") {
+          incoming = incoming.filter((m) =>
+            filterMediaType === "tv" ? m.mediaType === "tv" : m.mediaType !== "tv"
+          );
+        }
+
+        if (!trimmed) {
+          const deduped = deduplicateMovies(incoming);
+          catalogPoolRef.current = deduped;
+          setMovies(
+            opts.gen !== "All"
+              ? deduped.filter((m) => movieMatchesGenreLabel(m, opts.gen))
+              : deduped
+          );
+        } else {
+          const merged =
+            trimmed.length === 1 || incoming.length < 5
+              ? deduplicateMovies([...incoming, ...catalogPoolRef.current])
+              : deduplicateMovies(incoming);
+          let ranked = rankAndFilterMovies(merged, trimmed);
+          if (opts.gen !== "All") {
+            ranked = ranked.filter((m) => movieMatchesGenreLabel(m, opts.gen));
+          }
+          setMovies(ranked);
+        }
+        setTotalPages(data.totalPages);
+        setSource(data.source);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setMovies([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [filterMediaType]
+  );
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      void fetchResults({ q: query, cat: category, gen: genre, pg: page });
+    }, 180);
+
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [category, genre, query, page, fetchResults]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    setPage(1);
+    void fetchResults({ q: query, cat: category, gen: genre, pg: 1 });
+  };
+
+  const handleClearFilters = () => {
+    setQuery("");
+    setGenre("All");
+    setCategory(initialCategory);
+    setPage(1);
+  };
+
+  const hasActiveFilters = Boolean(query.trim()) || genre !== "All" || category !== initialCategory;
+
+  return (
+    <div className="mx-auto max-w-[1320px] px-5 py-12 md:px-10 md:py-16">
+      <div className="flex flex-col gap-6 border-b border-[var(--hairline)] pb-10 lg:flex-row lg:items-end lg:justify-between">
+        <div className="max-w-xl space-y-2">
+          <p className="text-xs font-medium text-[var(--ink-muted)]">
+            {eyebrow} · {source === "tmdb" ? "Live TMDb Database" : "Curated Catalog"}
+          </p>
+          <h1 className="font-display text-4xl font-semibold tracking-tight text-[var(--ink)] md:text-5xl">
+            {title}
+          </h1>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">{description}</p>
+        </div>
+
+        <form onSubmit={handleSearchSubmit} className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search titles or genres (EN / TR)..."
+            aria-label={`Search ${title}`}
+            className="h-11 w-full rounded-md border border-[var(--hairline)] bg-[var(--surface)]/92 pl-10 pr-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--ink-muted)] focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setPage(1);
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </form>
+      </div>
+
+      <div className="flex flex-col gap-5 py-7 md:flex-row md:items-center md:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--surface)]/90 p-1">
+          {categories.map((tab) => {
+            const active = category === tab.value && !query.trim();
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => {
+                  setCategory(tab.value);
+                  setPage(1);
+                  setQuery("");
+                }}
+                className={`relative cursor-pointer whitespace-nowrap rounded-md px-3.5 py-2 text-xs font-medium transition-colors ${
+                  active
+                    ? "text-[var(--canvas)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId={layoutId}
+                    className="absolute inset-0 rounded-md bg-[var(--ink)]"
+                    transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <label
+              htmlFor={`${layoutId}-genre`}
+              className="whitespace-nowrap text-xs text-[var(--ink-muted)]"
+            >
+              Genre
+            </label>
+            <select
+              id={`${layoutId}-genre`}
+              value={genre}
+              onChange={(e) => {
+                setGenre(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] focus:border-[var(--ink-muted)] focus:outline-none"
+            >
+              {CURATED_GENRES.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="h-9 cursor-pointer whitespace-nowrap rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      <AnimatePresence mode="wait">
+        {loading ? (
+          <motion.div
+            key="loading"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="flex min-h-[320px] items-center justify-center gap-2 text-sm text-[var(--ink-muted)]"
+          >
+            <Loader2 className="h-5 w-5 animate-spin" />
+            <span>Loading {title.toLowerCase()}...</span>
+          </motion.div>
+        ) : movies.length === 0 ? (
+          <motion.div
+            key="empty"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)]/80 p-10 text-center"
+          >
+            <p className="font-display text-lg font-medium text-[var(--ink)]">
+              No matching titles found
+            </p>
+            <p className="max-w-sm text-sm text-[var(--ink-muted)]">
+              Try clearing your search term or selecting a different category.
+            </p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="mt-2 cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] hover:border-[var(--ink-muted)]"
+            >
+              Clear filters
+            </button>
+          </motion.div>
+        ) : (
+          <motion.div
+            key={`${category}-${genre}-${query}-${page}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:gap-x-6 lg:grid-cols-4"
+          >
+            {movies.map((movie, idx) => (
+              <FilmCard
+                key={movie.id}
+                movie={movie}
+                variant="portrait"
+                index={idx}
+                from={from}
+              />
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {totalPages > 1 && (
+        <div className="mt-14 flex items-center justify-between border-t border-[var(--hairline)] pt-6">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">
+            Page {page} of {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={page >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

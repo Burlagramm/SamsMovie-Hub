@@ -4,62 +4,35 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowUpRight,
-  Bookmark,
-  BookmarkCheck,
   ChevronLeft,
   ChevronRight,
+  Info,
+  Play,
   Star,
 } from "lucide-react";
 import type { Movie } from "@/lib/types";
-import { isInWatchlist, setLastOrigin, toggleWatchlist } from "@/lib/storage";
+import { setLastOrigin } from "@/lib/storage";
 
 interface HeroCarouselProps {
   movies: Movie[];
   source: "tmdb" | "curated";
 }
 
-const AUTO_ADVANCE_MS = 5000;
+const AUTO_ADVANCE_MS = 3000;
 
 export function HeroCarousel({ movies, source }: HeroCarouselProps) {
-  const slides = useMemo(() => movies.slice(0, 5), [movies]);
-  const slideIdsKey = useMemo(() => slides.map((s) => s.id).join("|"), [slides]);
-  const slidesRef = useRef(slides);
-  slidesRef.current = slides;
-
+  const slides = useMemo(() => movies.slice(0, 6), [movies]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
   const [timerSeed, setTimerSeed] = useState(0);
-  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
   const touchStartX = useRef<number | null>(null);
 
   const count = slides.length;
   const activeMovie = slides[activeIndex];
-
-  const syncWatchlist = useCallback(() => {
-    const next = new Set<string>();
-    for (const m of slidesRef.current) {
-      if (isInWatchlist(m.id)) next.add(m.id);
-    }
-    setSavedIds((prev) => {
-      if (prev.size === next.size && [...next].every((id) => prev.has(id))) {
-        return prev;
-      }
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    syncWatchlist();
-    window.addEventListener("samsmovie:storage", syncWatchlist);
-    window.addEventListener("samsmovie:auth", syncWatchlist);
-    return () => {
-      window.removeEventListener("samsmovie:storage", syncWatchlist);
-      window.removeEventListener("samsmovie:auth", syncWatchlist);
-    };
-  }, [slideIdsKey, syncWatchlist]);
+  const isPaused = isHovered || isFocused;
 
   const goTo = useCallback(
     (nextIndex: number, dir?: number) => {
@@ -76,17 +49,16 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
   const handlePrev = useCallback(() => goTo(activeIndex - 1, -1), [activeIndex, goTo]);
 
   useEffect(() => {
-    if (count <= 1 || isHovered) return;
+    if (count <= 1 || isPaused) return;
     const id = window.setInterval(() => {
       setDirection(1);
       setActiveIndex((prev) => (prev + 1) % count);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(id);
-  }, [count, isHovered, timerSeed]);
+  }, [count, isPaused, timerSeed]);
 
   if (!activeMovie) return null;
 
-  const isSaved = savedIds.has(activeMovie.id);
   const imgSrc = activeMovie.backdropUrl || activeMovie.posterUrl;
   const imgFailed = failedImages.has(activeMovie.id);
 
@@ -105,26 +77,28 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
     }
   };
 
-  const handleToggleSave = () => {
-    toggleWatchlist(activeMovie);
-    syncWatchlist();
-  };
-
   return (
     <section
-      className="relative pt-8 pb-10 lg:pt-10"
+      className="relative pt-6 pb-8 lg:pt-8"
       aria-roledescription="carousel"
-      aria-label="Featured films"
+      aria-label="Trending spotlight"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => {
         setIsHovered(false);
         setTimerSeed((s) => s + 1);
       }}
+      onFocusCapture={() => setIsFocused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFocused(false);
+          setTimerSeed((s) => s + 1);
+        }
+      }}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
       <div
-        className="relative min-h-[440px] w-full overflow-hidden rounded-2xl border border-[var(--hairline)] md:min-h-[520px] lg:min-h-[560px]"
+        className="relative min-h-[420px] w-full overflow-hidden rounded-2xl border border-[var(--hairline)] md:min-h-[500px] lg:min-h-[540px]"
         style={{ backgroundColor: activeMovie.accentTone || "#09090d" }}
       >
         <AnimatePresence mode="wait" initial={false}>
@@ -133,7 +107,7 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
             initial={{ opacity: 0.25, x: direction > 0 ? 28 : -28, scale: 1.02 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0.2, x: direction > 0 ? -24 : 24 }}
-            transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
             className="absolute inset-0"
           >
             {imgSrc && !imgFailed ? (
@@ -159,111 +133,93 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
                 }}
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/48 to-black/18" />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/78 via-black/32 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/48 to-black/18" />
+            <div className="absolute inset-0 bg-gradient-to-r from-black/82 via-black/38 to-transparent" />
           </motion.div>
         </AnimatePresence>
 
-        {/* Slide content overlay */}
-        <div className="relative z-10 flex min-h-[440px] flex-col justify-between p-6 md:min-h-[520px] md:p-10 lg:min-h-[560px] lg:p-12 text-[#f4f3ee]">
+        {/* Spotlight content overlay */}
+        <div className="relative z-10 flex min-h-[420px] flex-col justify-between p-6 md:min-h-[500px] md:p-10 lg:min-h-[540px] lg:p-12 text-[#f4f3ee]">
           <div className="flex items-center justify-between gap-4">
             <p className="text-xs font-medium text-white/80">
-              Featured Premiere · {source === "tmdb" ? "Live TMDB" : "Studio Showcase"}
+              Trending Spotlight · {source === "tmdb" ? "TMDb Live" : "Featured"}
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handlePrev}
-                aria-label="Previous featured movie"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white transition-colors hover:bg-black/70 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                aria-label="Previous spotlight movie"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white transition-colors hover:bg-black/75 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={handleNext}
-                aria-label="Next featured movie"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white transition-colors hover:bg-black/70 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                aria-label="Next spotlight movie"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white transition-colors hover:bg-black/75 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <AnimatePresence mode="wait">
               <motion.div
                 key={`copy-${activeMovie.id}`}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-                className="max-w-2xl space-y-4"
+                transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                className="max-w-2xl space-y-3.5"
               >
-                <div className="flex flex-wrap items-center gap-2 text-xs text-white/80 font-mono tabular-nums">
-                  <span>{activeMovie.year}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-white">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-white/85 font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-medium text-white">
                     <Star className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
-                    {activeMovie.rating.toFixed(1)}
+                    {activeMovie.rating > 0 ? activeMovie.rating.toFixed(1) : "—"}
                   </span>
-                  {activeMovie.runtime > 0 && (
+                  {activeMovie.year && activeMovie.year !== "TBA" && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>{activeMovie.runtime} min</span>
+                      <span>{activeMovie.year}</span>
                     </>
                   )}
                   {activeMovie.genres.length > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-sans">{activeMovie.genres.slice(0, 2).join(" / ")}</span>
+                      <span className="font-sans text-white/80">
+                        {activeMovie.genres.slice(0, 3).join(" / ")}
+                      </span>
                     </>
                   )}
                 </div>
 
-                <h1 className="font-display text-[clamp(2.2rem,5vw,4.25rem)] font-semibold leading-[0.98] tracking-[-0.03em] text-white [text-wrap:balance]">
+                <h1 className="font-display text-[clamp(2rem,4.6vw,3.9rem)] font-semibold leading-[1.0] tracking-[-0.03em] text-white [text-wrap:balance]">
                   {activeMovie.title}
                 </h1>
 
-                <p className="max-w-xl text-sm leading-relaxed text-white/82 md:text-[15px] line-clamp-3">
+                <p className="line-clamp-3 max-w-xl text-sm leading-relaxed text-white/82 md:text-[15px]">
                   {activeMovie.overview}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <Link
-                    href={`/movie/${activeMovie.id}?from=discover`}
+                    href={`/movie/${activeMovie.id}?from=discover&autoplay=1`}
                     onClick={() => setLastOrigin("discover")}
                     className="inline-flex h-11 items-center gap-2 rounded-md bg-white px-5 text-sm font-medium text-[#0c0c0f] transition-colors hover:bg-white/90 whitespace-nowrap"
                   >
-                    <span>View Details</span>
-                    <ArrowUpRight className="h-4 w-4" />
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Watch now</span>
                   </Link>
-                  <button
-                    type="button"
-                    onClick={handleToggleSave}
-                    aria-label={
-                      isSaved
-                        ? `Remove ${activeMovie.title} from watchlist`
-                        : `Add ${activeMovie.title} to watchlist`
-                    }
-                    className={`inline-flex h-11 items-center gap-2 rounded-md border px-5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      isSaved
-                        ? "border-[var(--accent)] bg-[var(--accent)] text-white"
-                        : "border-white/30 bg-black/40 text-white hover:bg-black/65"
-                    }`}
+                  <Link
+                    href={`/movie/${activeMovie.id}?from=discover`}
+                    onClick={() => setLastOrigin("discover")}
+                    className="inline-flex h-11 items-center gap-2 rounded-md border border-white/30 bg-black/45 px-5 text-sm font-medium text-white transition-colors hover:bg-black/70 whitespace-nowrap"
                   >
-                    {isSaved ? (
-                      <>
-                        <BookmarkCheck className="h-4 w-4" />
-                        <span>In Watchlist</span>
-                      </>
-                    ) : (
-                      <>
-                        <Bookmark className="h-4 w-4" />
-                        <span>Add to Watchlist</span>
-                      </>
-                    )}
-                  </button>
+                    <Info className="h-4 w-4" />
+                    <span>Details</span>
+                  </Link>
                 </div>
               </motion.div>
             </AnimatePresence>
@@ -272,7 +228,7 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
             <div
               className="flex items-center gap-2 self-start lg:self-end"
               role="tablist"
-              aria-label="Choose featured film"
+              aria-label="Choose trending spotlight slide"
             >
               {slides.map((slide, idx) => {
                 const active = idx === activeIndex;

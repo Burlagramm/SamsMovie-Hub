@@ -27,12 +27,28 @@ import { useAppContext } from "./AppProvider";
 import { FilmCard } from "./FilmCard";
 
 const BACK_META: Record<NavOrigin, { label: string; href: string }> = {
-  discover: { label: "Back to Discover", href: "/" },
+  home: { label: "Back to Home", href: "/" },
+  discover: { label: "Back to Home", href: "/" },
+  movies: { label: "Back to Movies", href: "/movies" },
+  tv: { label: "Back to TV Shows", href: "/tv" },
+  explore: { label: "Back to Explore", href: "/explore" },
   archive: { label: "Back to Archive", href: "/archive" },
-  search: { label: "Back to Search", href: "/archive" },
+  search: { label: "Back to Search", href: "/explore" },
   watchlist: { label: "Back to Watchlist", href: "/watchlist" },
   journal: { label: "Back to Journal", href: "/journal" },
 };
+
+const VALID_ORIGINS: NavOrigin[] = [
+  "home",
+  "discover",
+  "movies",
+  "tv",
+  "explore",
+  "archive",
+  "search",
+  "watchlist",
+  "journal",
+];
 
 interface MovieDetailViewProps {
   movie: MovieDetail;
@@ -47,7 +63,9 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
   const [userReviews, setUserReviews] = useState<MovieReview[]>([]);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
-  const [origin, setOrigin] = useState<NavOrigin>("discover");
+  const [origin, setOrigin] = useState<NavOrigin>(
+    movie.mediaType === "tv" ? "tv" : "movies"
+  );
 
   // Review form state
   const [author, setAuthor] = useState("");
@@ -57,20 +75,20 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
   const [submittedNotice, setSubmittedNotice] = useState(false);
 
   useEffect(() => {
-    const param = searchParams.get("from");
-    if (
-      param === "discover" ||
-      param === "archive" ||
-      param === "search" ||
-      param === "watchlist" ||
-      param === "journal"
-    ) {
+    const param = searchParams.get("from") as NavOrigin | null;
+    if (param && VALID_ORIGINS.includes(param)) {
       setOrigin(param);
     } else {
       const stored = getLastOrigin();
-      setOrigin(stored || "discover");
+      setOrigin(stored || (movie.mediaType === "tv" ? "tv" : "movies"));
     }
-  }, [searchParams]);
+  }, [searchParams, movie.mediaType]);
+
+  useEffect(() => {
+    if (searchParams.get("autoplay") === "1" && movie.videos.length > 0) {
+      setTrailerOpen(true);
+    }
+  }, [searchParams, movie.videos.length]);
 
   useEffect(() => {
     const sync = () => {
@@ -79,7 +97,11 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
     };
     sync();
     window.addEventListener("samsmovie:storage", sync);
-    return () => window.removeEventListener("samsmovie:storage", sync);
+    window.addEventListener("samsmovie:auth", sync);
+    return () => {
+      window.removeEventListener("samsmovie:storage", sync);
+      window.removeEventListener("samsmovie:auth", sync);
+    };
   }, [movie.id]);
 
   const handleBack = () => {
@@ -498,7 +520,13 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
             </h2>
             <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
               {movie.similar.map((item, idx) => (
-                <FilmCard key={item.id} movie={item} variant="standard" index={idx} />
+                <FilmCard
+                  key={item.id}
+                  movie={item}
+                  variant="standard"
+                  index={idx}
+                  from={item.mediaType === "tv" ? "tv" : origin}
+                />
               ))}
             </div>
           </section>

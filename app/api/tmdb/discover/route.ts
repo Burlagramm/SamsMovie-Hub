@@ -2,7 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchDiscoverMovies } from "@/lib/tmdbServer";
 import type { MovieCategory } from "@/lib/types";
 
-const ALLOWED_CATEGORIES: MovieCategory[] = ["trending", "top_rated", "now_playing", "upcoming"];
+const ALLOWED_CATEGORIES: MovieCategory[] = [
+  "trending",
+  "now_playing",
+  "popular",
+  "top_rated",
+  "upcoming",
+  "tv_airing",
+  "tv_popular",
+  "tv_top_rated",
+];
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);

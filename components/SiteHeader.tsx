@@ -8,10 +8,9 @@ import { useState } from "react";
 import { useAppContext } from "./AppProvider";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Discover" },
-  { href: "/archive", label: "Archive" },
-  { href: "/watchlist", label: "Watchlist" },
-  { href: "/journal", label: "Journal" },
+  { href: "/movies", label: "Movies" },
+  { href: "/tv", label: "TV Shows" },
+  { href: "/explore", label: "Explore" },
 ];
 
 export function SiteHeader() {
@@ -22,7 +21,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--hairline)] bg-[#f6f5f0]/95 dark:bg-[#070709]/95 transition-colors">
       <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between gap-4 px-5 md:gap-8 md:px-10">
-        {/* Zone 1: Single text element wordmark */}
+        {/* Zone 1: Brand wordmark */}
         <Link
           href="/"
           className="font-display text-lg font-semibold tracking-tight text-[var(--ink)] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]"
@@ -30,11 +29,10 @@ export function SiteHeader() {
           SamsMovie
         </Link>
 
-        {/* Zone 2: 4 clean single-line text navigation links */}
-        <nav className="hidden md:flex items-center gap-7 lg:gap-8 text-sm font-medium">
+        {/* Zone 2: Movies, TV Shows, Explore */}
+        <nav className="hidden md:flex items-center gap-8 text-sm font-medium" aria-label="Primary navigation">
           {NAV_ITEMS.map((item) => {
-            const active =
-              item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            const active = pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -64,7 +62,7 @@ export function SiteHeader() {
             type="button"
             onClick={openSearch}
             className="inline-flex h-9 items-center gap-2 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-            aria-label="Search films"
+            aria-label="Search movies and TV shows"
           >
             <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="hidden sm:inline">Search</span>
@@ -72,14 +70,14 @@ export function SiteHeader() {
 
           {session ? (
             <div className="hidden sm:flex items-center gap-2.5 pl-1 shrink-0">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink)] max-w-[130px] truncate whitespace-nowrap">
-                <User className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+              <span className="inline-flex max-w-[130px] items-center gap-1.5 truncate whitespace-nowrap text-xs font-medium text-[var(--ink)]">
+                <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="truncate">{session.username}</span>
               </span>
               <button
                 type="button"
                 onClick={logOut}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--ink-muted)] hover:text-[var(--ink)]"
                 aria-label="Log out"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -90,7 +88,7 @@ export function SiteHeader() {
             <button
               type="button"
               onClick={() => openAuth("login")}
-              className="hidden sm:inline-flex h-9 items-center rounded-md bg-[var(--ink)] px-3.5 text-xs font-medium text-[var(--canvas)] transition-opacity hover:opacity-88 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              className="hidden sm:inline-flex h-9 items-center whitespace-nowrap shrink-0 cursor-pointer rounded-md bg-[var(--ink)] px-3.5 text-xs font-medium text-[var(--canvas)] transition-opacity hover:opacity-88 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
             >
               Log in / Sign up
             </button>
@@ -99,7 +97,7 @@ export function SiteHeader() {
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] md:hidden cursor-pointer"
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] md:hidden"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -119,8 +117,7 @@ export function SiteHeader() {
           >
             <div className="flex flex-col gap-1">
               {NAV_ITEMS.map((item) => {
-                const active =
-                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                const active = pathname.startsWith(item.href);
                 return (
                   <Link
                     key={item.href}
@@ -134,6 +131,20 @@ export function SiteHeader() {
                   </Link>
                 );
               })}
+              <Link
+                href="/watchlist"
+                onClick={() => setMobileOpen(false)}
+                className="py-2.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                Watchlist
+              </Link>
+              <Link
+                href="/journal"
+                onClick={() => setMobileOpen(false)}
+                className="py-2.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                Journal
+              </Link>
 
               <div className="mt-3 border-t border-[var(--hairline)] pt-3">
                 {session ? (
@@ -147,7 +158,7 @@ export function SiteHeader() {
                         logOut();
                         setMobileOpen(false);
                       }}
-                      className="rounded-md border border-[var(--hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] cursor-pointer"
+                      className="cursor-pointer rounded-md border border-[var(--hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink)]"
                     >
                       Log out
                     </button>
@@ -159,7 +170,7 @@ export function SiteHeader() {
                       setMobileOpen(false);
                       openAuth("login");
                     }}
-                    className="h-10 w-full rounded-md bg-[var(--ink)] text-xs font-medium text-[var(--canvas)] cursor-pointer"
+                    className="h-10 w-full cursor-pointer rounded-md bg-[var(--ink)] text-xs font-medium text-[var(--canvas)]"
                   >
                     Log in / Sign up
                   </button>

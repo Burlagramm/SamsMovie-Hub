@@ -113,3 +113,12 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ink-muted);
 }
+
+.shelf-scroller {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.shelf-scroller::-webkit-scrollbar {
+  display: none;
+}

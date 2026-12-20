@@ -99,7 +99,7 @@ export function SearchOverlay() {
   const handleSeeAllInArchive = () => {
     const trimmed = query.trim();
     closeSearch();
-    router.push(trimmed ? `/archive?q=${encodeURIComponent(trimmed)}` : "/archive");
+    router.push(trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore");
   };
 
   return (
@@ -240,7 +240,7 @@ export function SearchOverlay() {
                 onClick={handleSeeAllInArchive}
                 className="font-medium text-[var(--ink)] hover:text-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Open in Archive
+                Open in Explore
               </button>
             </div>
           </motion.div>
