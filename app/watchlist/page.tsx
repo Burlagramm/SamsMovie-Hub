@@ -4,14 +4,19 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight, Check, Trash2 } from "lucide-react";
-import { getWatchlist, setLastOrigin, toggleWatchlist, updateWatchlistStatus } from "@/lib/storage";
+import {
+  getWatchlist,
+  removeFromWatchlist,
+  setLastOrigin,
+  updateWatchlistStatus,
+} from "@/lib/storage";
 import type { WatchlistEntry } from "@/lib/types";
 import { useAppContext } from "@/components/AppProvider";
 
 type FilterMode = "all" | "to_watch" | "watched";
 
 export default function WatchlistPage() {
-  const { session, openAuth } = useAppContext();
+  const { session, openAuth, showToast } = useAppContext();
   const [items, setItems] = useState<WatchlistEntry[]>([]);
   const [filter, setFilter] = useState<FilterMode>("all");
 
@@ -31,26 +36,12 @@ export default function WatchlistPage() {
   );
 
   const handleRemove = (entry: WatchlistEntry) => {
-    toggleWatchlist({
-      id: entry.movieId,
-      title: entry.title,
-      tagline: "",
-      overview: "",
-      releaseDate: "",
-      year: entry.year,
-      rating: entry.rating,
-      voteCount: 0,
-      runtime: entry.runtime,
-      genres: entry.genres,
-      director: entry.director,
-      country: "",
-      language: "",
-      posterUrl: entry.posterUrl,
-      backdropUrl: entry.backdropUrl,
-      accentTone: entry.accentTone,
-      aspectRatio: "2.39:1",
-      categories: [],
-      source: "curated",
+    removeFromWatchlist(entry.movieId);
+    showToast({
+      kind: "removed",
+      title: "Removed from Watchlist",
+      description: entry.title,
+      movieTitle: entry.title,
     });
   };
 
@@ -59,69 +50,84 @@ export default function WatchlistPage() {
       <div className="flex flex-col gap-6 border-b border-[var(--hairline)] pb-10 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
           <p className="text-xs font-medium text-[var(--ink-muted)]">
-            {session ? `${session.username}'s Queue` : "Guest Queue"}
+            {session ? `${session.displayName || session.username}'s Queue` : "Sign In Required"}
           </p>
           <h1 className="font-display text-4xl font-semibold tracking-tight text-[var(--ink)] md:text-5xl">
             Watchlist
           </h1>
           <p className="text-sm text-[var(--ink-muted)]">
-            {session ? (
-              "Your saved films are scoped to your local demo account."
-            ) : (
-              <>
-                Saved locally for this guest session.{" "}
-                <button
-                  type="button"
-                  onClick={() => openAuth("login")}
-                  className="underline underline-offset-2 hover:text-[var(--ink)] cursor-pointer"
-                >
-                  Log in / Sign up
-                </button>{" "}
-                for a per-user queue.
-              </>
-            )}
+            {session
+              ? "Your saved movies and shows."
+              : "Log in or create an account to save and manage your personal watchlist."}
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] p-1 self-start">
-          {(
-            [
-              { value: "all", label: "All Saved" },
-              { value: "to_watch", label: "To Watch" },
-              { value: "watched", label: "Watched" },
-            ] as { value: FilterMode; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => setFilter(tab.value)}
-              className={`rounded-md px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                filter === tab.value
-                  ? "bg-[var(--ink)] text-[var(--canvas)]"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {session && (
+          <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] p-1 self-start">
+            {(
+              [
+                { value: "all", label: "All Saved" },
+                { value: "to_watch", label: "To Watch" },
+                { value: "watched", label: "Watched" },
+              ] as { value: FilterMode; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setFilter(tab.value)}
+                className={`rounded-md px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  filter === tab.value
+                    ? "bg-[var(--ink)] text-[var(--canvas)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {visible.length === 0 ? (
+      {!session ? (
+        <div className="mt-12 flex flex-col items-center justify-center gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)]/80 px-6 py-20 text-center">
+          <p className="font-display text-xl font-semibold text-[var(--ink)]">
+            Sign in to access your Watchlist
+          </p>
+          <p className="max-w-sm text-sm text-[var(--ink-muted)]">
+            Keep track of the movies and shows you want to watch next.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => openAuth("login")}
+              className="inline-flex h-10 cursor-pointer items-center rounded-md bg-[var(--ink)] px-5 text-sm font-medium text-[var(--canvas)] hover:opacity-88 transition-opacity"
+            >
+              Log in / Sign up
+            </button>
+            <Link
+              href="/explore"
+              className="inline-flex h-10 items-center gap-2 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-5 text-sm font-medium text-[var(--ink)] hover:border-[var(--ink-muted)] transition-colors"
+            >
+              <span>Browse Explore</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      ) : visible.length === 0 ? (
         <div className="mt-12 flex flex-col items-center justify-center gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)]/70 px-6 py-20 text-center">
           <p className="font-display text-xl font-semibold text-[var(--ink)]">
-            {items.length === 0 ? "Your watchlist is empty" : "No films in this view"}
+            {items.length === 0 ? "Your watchlist is empty" : "No titles in this view"}
           </p>
           <p className="max-w-sm text-sm text-[var(--ink-muted)]">
             {items.length === 0
-              ? "Explore the archive and save films you want to revisit."
+              ? "Explore movies and shows and save titles you want to revisit."
               : "Switch tabs above to see your other saved titles."}
           </p>
           <Link
-            href="/archive"
+            href="/explore"
             className="mt-2 inline-flex h-10 items-center gap-2 rounded-md bg-[var(--ink)] px-5 text-sm font-medium text-[var(--canvas)] hover:opacity-88 transition-opacity"
           >
-            <span>Browse archive</span>
+            <span>Browse Explore</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>

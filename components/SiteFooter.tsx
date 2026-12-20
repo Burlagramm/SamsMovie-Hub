@@ -23,6 +23,9 @@ export function SiteFooter() {
           <Link href="/explore" className="hover:text-[var(--ink)] transition-colors whitespace-nowrap">
             Explore
           </Link>
+          <Link href="/news" className="hover:text-[var(--ink)] transition-colors whitespace-nowrap">
+            News
+          </Link>
           <Link href="/watchlist" className="hover:text-[var(--ink)] transition-colors whitespace-nowrap">
             Watchlist
           </Link>

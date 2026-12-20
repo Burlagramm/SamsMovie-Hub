@@ -140,14 +140,13 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
       <div className="flex flex-col gap-6 border-b border-[var(--hairline)] pb-10 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-xl space-y-2">
           <p className="text-xs font-medium text-[var(--ink-muted)]">
-            Film Index · {source === "tmdb" ? "Live TMDB Database" : "Curated Archive"}
+            Film Index
           </p>
           <h1 className="font-display text-4xl font-semibold tracking-tight text-[var(--ink)] md:text-5xl">
             Archive
           </h1>
           <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-            Filter releases by curated mood, switch TMDB categories, or search directly by title
-            or genre (English / Turkish).
+            Filter releases by mood, browse categories, or search directly by title or genre.
           </p>
         </div>
 

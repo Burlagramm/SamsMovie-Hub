@@ -12,6 +12,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SearchOverlay } from "@/components/SearchOverlay";
 import { AuthModal } from "@/components/AuthModal";
+import { WatchlistToast } from "@/components/WatchlistToast";
 import { ThemeDock } from "@/components/ThemeDock";
 
 const bricolage = Bricolage_Grotesque({
@@ -92,6 +93,7 @@ export default function RootLayout({
           <SiteFooter />
           <SearchOverlay />
           <AuthModal />
+          <WatchlistToast />
           <ThemeDock />
         </AppProvider>
       </body>

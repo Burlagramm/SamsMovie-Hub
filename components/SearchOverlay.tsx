@@ -80,10 +80,17 @@ export function SearchOverlay() {
     };
   }, [query, isSearchOpen, runSearch]);
 
+  const navigateToExplore = (raw: string) => {
+    const trimmed = raw.trim();
+    const target = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
+    closeSearch();
+    router.push(target);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    void runSearch(query);
+    navigateToExplore(query);
   };
 
   const handleClear = () => {
@@ -97,9 +104,7 @@ export function SearchOverlay() {
   };
 
   const handleSeeAllInArchive = () => {
-    const trimmed = query.trim();
-    closeSearch();
-    router.push(trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore");
+    navigateToExplore(query);
   };
 
   return (
@@ -231,9 +236,7 @@ export function SearchOverlay() {
 
             <div className="flex items-center justify-between gap-4 border-t border-[var(--hairline)] px-5 py-3 text-xs text-[var(--ink-muted)]">
               <span className="truncate">
-                {source === "tmdb"
-                  ? "Live TMDB catalog · Press Enter to search"
-                  : "Curated cinema catalog · Press Enter to search"}
+                Press Enter to view all results in Explore
               </span>
               <button
                 type="button"

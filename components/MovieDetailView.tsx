@@ -17,10 +17,10 @@ import type { MovieDetail, MovieReview } from "@/lib/types";
 import {
   addUserReview,
   deleteUserReview,
+  getLastExploreUrl,
   getLastOrigin,
   getUserReviews,
   isInWatchlist,
-  toggleWatchlist,
   type NavOrigin,
 } from "@/lib/storage";
 import { useAppContext } from "./AppProvider";
@@ -36,6 +36,8 @@ const BACK_META: Record<NavOrigin, { label: string; href: string }> = {
   search: { label: "Back to Search", href: "/explore" },
   watchlist: { label: "Back to Watchlist", href: "/watchlist" },
   journal: { label: "Back to Journal", href: "/journal" },
+  profile: { label: "Back to Profile", href: "/profile" },
+  news: { label: "Back to News", href: "/news" },
 };
 
 const VALID_ORIGINS: NavOrigin[] = [
@@ -48,6 +50,8 @@ const VALID_ORIGINS: NavOrigin[] = [
   "search",
   "watchlist",
   "journal",
+  "profile",
+  "news",
 ];
 
 interface MovieDetailViewProps {
@@ -57,15 +61,19 @@ interface MovieDetailViewProps {
 export function MovieDetailView({ movie }: MovieDetailViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { openSearch } = useAppContext();
+  const { openSearch, requestToggleWatchlist } = useAppContext();
 
   const [saved, setSaved] = useState(false);
   const [userReviews, setUserReviews] = useState<MovieReview[]>([]);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
-  const [origin, setOrigin] = useState<NavOrigin>(
-    movie.mediaType === "tv" ? "tv" : "movies"
-  );
+  const [origin, setOrigin] = useState<NavOrigin>(() => {
+    const param = searchParams.get("from") as NavOrigin | null;
+    if (param && VALID_ORIGINS.includes(param)) {
+      return param;
+    }
+    return movie.mediaType === "tv" ? "tv" : "movies";
+  });
 
   // Review form state
   const [author, setAuthor] = useState("");
@@ -109,6 +117,10 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
       openSearch();
       return;
     }
+    if (origin === "explore") {
+      router.push(getLastExploreUrl());
+      return;
+    }
     const meta = BACK_META[origin];
     if (meta) {
       router.push(meta.href);
@@ -120,7 +132,7 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
   };
 
   const handleToggleWatchlist = () => {
-    const nowSaved = toggleWatchlist(movie);
+    const nowSaved = requestToggleWatchlist(movie);
     setSaved(nowSaved);
   };
 

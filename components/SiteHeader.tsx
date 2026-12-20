@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { href: "/movies", label: "Movies" },
   { href: "/tv", label: "TV Shows" },
   { href: "/explore", label: "Explore" },
+  { href: "/news", label: "News" },
 ];
 
 export function SiteHeader() {
@@ -29,8 +30,8 @@ export function SiteHeader() {
           SamsMovie
         </Link>
 
-        {/* Zone 2: Movies, TV Shows, Explore */}
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium" aria-label="Primary navigation">
+        {/* Zone 2: Movies, TV Shows, Explore, News */}
+        <nav className="hidden md:flex items-center gap-7 text-sm font-medium" aria-label="Primary navigation">
           {NAV_ITEMS.map((item) => {
             const active = pathname.startsWith(item.href);
             return (
@@ -56,7 +57,7 @@ export function SiteHeader() {
           })}
         </nav>
 
-        {/* Zone 3: Search + Demo Auth Controls */}
+        {/* Zone 3: Search + Profile / Auth Controls */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
@@ -69,11 +70,19 @@ export function SiteHeader() {
           </button>
 
           {session ? (
-            <div className="hidden sm:flex items-center gap-2.5 pl-1 shrink-0">
-              <span className="inline-flex max-w-[130px] items-center gap-1.5 truncate whitespace-nowrap text-xs font-medium text-[var(--ink)]">
+            <div className="hidden sm:flex items-center gap-2 pl-1 shrink-0">
+              <Link
+                href="/profile"
+                aria-label="Open profile"
+                className={`inline-flex h-9 max-w-[160px] items-center gap-1.5 rounded-md border px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                  pathname.startsWith("/profile")
+                    ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--ink)]"
+                    : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink-muted)]"
+                }`}
+              >
                 <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{session.username}</span>
-              </span>
+                <span className="truncate">{session.displayName || session.username}</span>
+              </Link>
               <button
                 type="button"
                 onClick={logOut}
@@ -149,16 +158,21 @@ export function SiteHeader() {
               <div className="mt-3 border-t border-[var(--hairline)] pt-3">
                 {session ? (
                   <div className="flex items-center justify-between gap-3">
-                    <span className="truncate text-sm font-medium text-[var(--ink)]">
-                      {session.username}
-                    </span>
+                    <Link
+                      href="/profile"
+                      onClick={() => setMobileOpen(false)}
+                      className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-[var(--ink)] hover:text-[var(--accent)]"
+                    >
+                      <User className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <span className="truncate">{session.displayName || session.username}</span>
+                    </Link>
                     <button
                       type="button"
                       onClick={() => {
                         logOut();
                         setMobileOpen(false);
                       }}
-                      className="cursor-pointer rounded-md border border-[var(--hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink)]"
+                      className="cursor-pointer shrink-0 rounded-md border border-[var(--hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink)]"
                     >
                       Log out
                     </button>

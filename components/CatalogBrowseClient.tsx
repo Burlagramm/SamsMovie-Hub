@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Loader2, Search, X } from "lucide-react";
 import type { CatalogResponse, Movie, MovieCategory } from "@/lib/types";
@@ -10,7 +11,7 @@ import {
   movieMatchesGenreLabel,
   rankAndFilterMovies,
 } from "@/lib/searchRanking";
-import type { NavOrigin } from "@/lib/storage";
+import { setLastExploreUrl, type NavOrigin } from "@/lib/storage";
 import { FilmCard } from "./FilmCard";
 
 interface CategoryTab {
@@ -43,6 +44,7 @@ export function CatalogBrowseClient({
   filterMediaType = "all",
   layoutId,
 }: CatalogBrowseClientProps) {
+  const router = useRouter();
   const [category, setCategory] = useState<MovieCategory>(initialCategory);
   const [genre, setGenre] = useState<string>("All");
   const [query, setQuery] = useState<string>(initialQuery);
@@ -54,11 +56,35 @@ export function CatalogBrowseClient({
   );
   const catalogPoolRef = useRef<Movie[]>(deduplicateMovies(initialData.results));
   const isFirstRenderRef = useRef(true);
+  const lastPropQueryRef = useRef(initialQuery);
   const [totalPages, setTotalPages] = useState<number>(initialData.totalPages);
   const [source, setSource] = useState<"tmdb" | "curated">(initialData.source);
   const [loading, setLoading] = useState<boolean>(false);
   const debounceRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  // Sync incoming URL ?q= updates cleanly (e.g., pressing Enter in SearchOverlay while on /explore)
+  useEffect(() => {
+    if (lastPropQueryRef.current === initialQuery) return;
+    lastPropQueryRef.current = initialQuery;
+    setQuery(initialQuery);
+    setPage(1);
+    setMovies(
+      initialQuery
+        ? rankAndFilterMovies(initialData.results, initialQuery)
+        : deduplicateMovies(initialData.results)
+    );
+    setTotalPages(initialData.totalPages);
+    setSource(initialData.source);
+  }, [initialQuery, initialData.results, initialData.totalPages, initialData.source]);
+
+  // Persist current Explore URL so "Back to Explore" restores the user's query
+  useEffect(() => {
+    if (from !== "explore") return;
+    const trimmed = query.trim();
+    const url = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
+    setLastExploreUrl(url);
+  }, [from, query]);
 
   const fetchResults = useCallback(
     async (opts: { q: string; cat: MovieCategory; gen: string; pg: number }) => {
@@ -135,6 +161,12 @@ export function CatalogBrowseClient({
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    const trimmed = query.trim();
+    if (from === "explore") {
+      const target = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
+      setLastExploreUrl(target);
+      router.replace(target, { scroll: false });
+    }
     setPage(1);
     void fetchResults({ q: query, cat: category, gen: genre, pg: 1 });
   };
@@ -144,6 +176,10 @@ export function CatalogBrowseClient({
     setGenre("All");
     setCategory(initialCategory);
     setPage(1);
+    if (from === "explore") {
+      setLastExploreUrl("/explore");
+      router.replace("/explore", { scroll: false });
+    }
   };
 
   const hasActiveFilters = Boolean(query.trim()) || genre !== "All" || category !== initialCategory;
@@ -153,7 +189,7 @@ export function CatalogBrowseClient({
       <div className="flex flex-col gap-6 border-b border-[var(--hairline)] pb-10 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-xl space-y-2">
           <p className="text-xs font-medium text-[var(--ink-muted)]">
-            {eyebrow} · {source === "tmdb" ? "Live TMDb Database" : "Curated Catalog"}
+            {eyebrow}
           </p>
           <h1 className="font-display text-4xl font-semibold tracking-tight text-[var(--ink)] md:text-5xl">
             {title}

@@ -7,7 +7,15 @@ import { logInDemoUser, signUpDemoUser } from "@/lib/auth";
 import { useAppContext } from "./AppProvider";
 
 export function AuthModal() {
-  const { isAuthOpen, closeAuth, authMode, setAuthMode, refreshAuth } = useAppContext();
+  const {
+    isAuthOpen,
+    closeAuth,
+    authMode,
+    setAuthMode,
+    refreshAuth,
+    pendingWatchlistMovie,
+    completePendingWatchlist,
+  } = useAppContext();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [identifier, setIdentifier] = useState("");
@@ -39,13 +47,14 @@ export function AuthModal() {
         }
       }
       refreshAuth();
+      completePendingWatchlist();
       setUsername("");
       setEmail("");
       setIdentifier("");
       setPassword("");
       closeAuth();
     } catch {
-      setError("Unable to process authentication in this browser context.");
+      setError("Something went wrong. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -79,7 +88,7 @@ export function AuthModal() {
                   {authMode === "signup" ? "Create account" : "Welcome back"}
                 </h2>
                 <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  Demo auth stored locally with SHA-256 hashing (for coursework / homework use).
+                  Sign in to save your watchlist and personal reviews.
                 </p>
               </div>
               <button
@@ -91,6 +100,14 @@ export function AuthModal() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {pendingWatchlistMovie && (
+              <div className="mx-6 mt-4 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-3.5 py-2.5 text-xs text-[var(--ink)]">
+                Sign in or create an account to save{" "}
+                <span className="font-semibold">{pendingWatchlistMovie.title}</span> to your
+                watchlist.
+              </div>
+            )}
 
             <div className="px-6 pt-5">
               <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--canvas)] p-1">
@@ -212,11 +229,11 @@ export function AuthModal() {
                 className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-[var(--ink)] px-4 text-sm font-medium text-[var(--canvas)] transition-opacity hover:opacity-88 disabled:opacity-50 cursor-pointer"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{authMode === "signup" ? "Create demo account" : "Log in"}</span>
+                <span>{authMode === "signup" ? "Create account" : "Log in"}</span>
               </button>
 
               <p className="text-center text-xs text-[var(--ink-muted)]">
-                Each account keeps its own watchlist locally in this browser.
+                Keep your watchlist and ratings organized in one place.
               </p>
             </form>
           </motion.div>

@@ -1,10 +1,35 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getCurrentSession, logOutDemoUser, type AuthSession } from "@/lib/auth";
-import { getStoredTheme, setStoredTheme } from "@/lib/storage";
+import {
+  addToWatchlist,
+  getStoredTheme,
+  setStoredTheme,
+  toggleWatchlist,
+} from "@/lib/storage";
+import type { Movie } from "@/lib/types";
 
 type Theme = "light" | "dark";
+
+export interface WatchlistToastData {
+  id: number;
+  kind: "added" | "removed" | "info";
+  title: string;
+  description?: string;
+  movieTitle?: string;
+  posterUrl?: string | null;
+  actionLabel?: string;
+  actionHref?: string;
+}
 
 interface ThemeContextValue {
   theme: Theme;
@@ -21,7 +46,18 @@ interface ThemeContextValue {
   setAuthMode: (mode: "login" | "signup") => void;
   logOut: () => void;
   refreshAuth: () => void;
+  pendingWatchlistMovie: Movie | null;
+  clearPendingWatchlist: () => void;
+  requestToggleWatchlist: (movie: Movie) => boolean;
+  completePendingWatchlist: () => void;
+  toast: WatchlistToastData | null;
+  showToast: (data: Omit<WatchlistToastData, "id">) => void;
+  dismissToast: () => void;
+  pauseToast: () => void;
+  resumeToast: () => void;
 }
+
+const TOAST_AUTO_DISMISS_MS = 4800;
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
@@ -31,12 +67,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [pendingWatchlistMovie, setPendingWatchlistMovie] = useState<Movie | null>(null);
+  const pendingMovieRef = useRef<Movie | null>(null);
+
+  const [toast, setToast] = useState<WatchlistToastData | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastPausedRef = useRef(false);
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    clearToastTimer();
+    setToast(null);
+  }, [clearToastTimer]);
+
+  const scheduleToastDismiss = useCallback(() => {
+    clearToastTimer();
+    if (toastPausedRef.current) return;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, TOAST_AUTO_DISMISS_MS);
+  }, [clearToastTimer]);
+
+  const showToast = useCallback(
+    (data: Omit<WatchlistToastData, "id">) => {
+      toastPausedRef.current = false;
+      setToast({ ...data, id: Date.now() });
+      scheduleToastDismiss();
+    },
+    [scheduleToastDismiss]
+  );
+
+  const pauseToast = useCallback(() => {
+    toastPausedRef.current = true;
+    clearToastTimer();
+  }, [clearToastTimer]);
+
+  const resumeToast = useCallback(() => {
+    toastPausedRef.current = false;
+    if (toast) {
+      scheduleToastDismiss();
+    }
+  }, [toast, scheduleToastDismiss]);
+
+  useEffect(() => {
+    return () => clearToastTimer();
+  }, [clearToastTimer]);
 
   const refreshAuth = useCallback(() => {
     const next = getCurrentSession();
     setSession((prev) => {
       if (!prev && !next) return prev;
-      if (prev && next && prev.id === next.id && prev.username === next.username && prev.email === next.email) {
+      if (
+        prev &&
+        next &&
+        prev.id === next.id &&
+        prev.username === next.username &&
+        prev.displayName === next.displayName &&
+        prev.email === next.email
+      ) {
         return prev;
       }
       return next;
@@ -68,11 +163,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (e.key === "Escape") {
         setIsSearchOpen(false);
         setIsAuthOpen(false);
+        dismissToast();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [dismissToast]);
 
   const setTheme = useCallback((next: Theme) => {
     setThemeState((prev) => (prev === next ? prev : next));
@@ -95,12 +191,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsAuthOpen(true);
   }, []);
 
-  const closeAuth = useCallback(() => setIsAuthOpen(false), []);
+  const clearPendingWatchlist = useCallback(() => {
+    pendingMovieRef.current = null;
+    setPendingWatchlistMovie(null);
+  }, []);
+
+  const closeAuth = useCallback(() => {
+    setIsAuthOpen(false);
+    // Clear pending item when the user manually closes the modal without signing in
+    pendingMovieRef.current = null;
+    setPendingWatchlistMovie(null);
+  }, []);
+
+  const showAddedToast = useCallback(
+    (movie: Movie, prefix = "Added to Watchlist") => {
+      showToast({
+        kind: "added",
+        title: prefix,
+        description: movie.title,
+        movieTitle: movie.title,
+        posterUrl: movie.posterUrl || movie.backdropUrl,
+        actionLabel: "Go to Watchlist",
+        actionHref: "/watchlist",
+      });
+    },
+    [showToast]
+  );
+
+  const requestToggleWatchlist = useCallback(
+    (movie: Movie): boolean => {
+      const current = getCurrentSession();
+      if (!current) {
+        pendingMovieRef.current = movie;
+        setPendingWatchlistMovie(movie);
+        setAuthMode("login");
+        setIsAuthOpen(true);
+        return false;
+      }
+
+      const nowSaved = toggleWatchlist(movie);
+      if (nowSaved) {
+        showAddedToast(movie);
+      } else {
+        showToast({
+          kind: "removed",
+          title: "Removed from Watchlist",
+          description: movie.title,
+          movieTitle: movie.title,
+        });
+      }
+      return nowSaved;
+    },
+    [showAddedToast, showToast]
+  );
+
+  const completePendingWatchlist = useCallback(() => {
+    const pending = pendingMovieRef.current;
+    if (!pending) return;
+    pendingMovieRef.current = null;
+    setPendingWatchlistMovie(null);
+
+    const { added } = addToWatchlist(pending);
+    showAddedToast(pending, added ? "Added to Watchlist" : "Already in Watchlist");
+  }, [showAddedToast]);
 
   const logOut = useCallback(() => {
     logOutDemoUser();
     setSession(null);
-  }, []);
+    showToast({
+      kind: "info",
+      title: "Signed out",
+      description: "See you next time.",
+    });
+  }, [showToast]);
 
   const value = useMemo(
     () => ({
@@ -118,6 +281,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthMode,
       logOut,
       refreshAuth,
+      pendingWatchlistMovie,
+      clearPendingWatchlist,
+      requestToggleWatchlist,
+      completePendingWatchlist,
+      toast,
+      showToast,
+      dismissToast,
+      pauseToast,
+      resumeToast,
     }),
     [
       theme,
@@ -133,6 +305,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authMode,
       logOut,
       refreshAuth,
+      pendingWatchlistMovie,
+      clearPendingWatchlist,
+      requestToggleWatchlist,
+      completePendingWatchlist,
+      toast,
+      showToast,
+      dismissToast,
+      pauseToast,
+      resumeToast,
     ]
   );
 

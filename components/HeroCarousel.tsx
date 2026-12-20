@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Bookmark,
+  BookmarkCheck,
   ChevronLeft,
   ChevronRight,
   Info,
@@ -11,7 +13,8 @@ import {
   Star,
 } from "lucide-react";
 import type { Movie } from "@/lib/types";
-import { setLastOrigin } from "@/lib/storage";
+import { getWatchlist, setLastOrigin } from "@/lib/storage";
+import { useAppContext } from "./AppProvider";
 
 interface HeroCarouselProps {
   movies: Movie[];
@@ -21,14 +24,41 @@ interface HeroCarouselProps {
 const AUTO_ADVANCE_MS = 3000;
 
 export function HeroCarousel({ movies, source }: HeroCarouselProps) {
+  const { requestToggleWatchlist } = useAppContext();
   const slides = useMemo(() => movies.slice(0, 6), [movies]);
+  const slideIdsKey = useMemo(() => slides.map((s) => s.id).join("|"), [slides]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [isHovered, setIsHovered] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [timerSeed, setTimerSeed] = useState(0);
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const touchStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    const allowed = new Set(slideIdsKey ? slideIdsKey.split("|") : []);
+    const syncSaved = () => {
+      const next = new Set(
+        getWatchlist()
+          .map((item) => item.movieId)
+          .filter((id) => allowed.has(id))
+      );
+      setSavedIds((prev) => {
+        if (prev.size === next.size && Array.from(prev).every((id) => next.has(id))) {
+          return prev;
+        }
+        return next;
+      });
+    };
+    syncSaved();
+    window.addEventListener("samsmovie:storage", syncSaved);
+    window.addEventListener("samsmovie:auth", syncSaved);
+    return () => {
+      window.removeEventListener("samsmovie:storage", syncSaved);
+      window.removeEventListener("samsmovie:auth", syncSaved);
+    };
+  }, [slideIdsKey]);
 
   const count = slides.length;
   const activeMovie = slides[activeIndex];
@@ -61,6 +91,7 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
 
   const imgSrc = activeMovie.backdropUrl || activeMovie.posterUrl;
   const imgFailed = failedImages.has(activeMovie.id);
+  const isSaved = savedIds.has(activeMovie.id);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartX.current = e.touches[0]?.clientX ?? null;
@@ -142,7 +173,7 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
         <div className="relative z-10 flex min-h-[420px] flex-col justify-between p-6 md:min-h-[500px] md:p-10 lg:min-h-[540px] lg:p-12 text-[#f4f3ee]">
           <div className="flex items-center justify-between gap-4">
             <p className="text-xs font-medium text-white/80">
-              Trending Spotlight · {source === "tmdb" ? "TMDb Live" : "Featured"}
+              Trending Spotlight
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -220,6 +251,32 @@ export function HeroCarousel({ movies, source }: HeroCarouselProps) {
                     <Info className="h-4 w-4" />
                     <span>Details</span>
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => requestToggleWatchlist(activeMovie)}
+                    aria-label={
+                      isSaved
+                        ? `Remove ${activeMovie.title} from watchlist`
+                        : `Add ${activeMovie.title} to watchlist`
+                    }
+                    className={`inline-flex h-11 items-center gap-2 rounded-md border px-4 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      isSaved
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                        : "border-white/30 bg-black/45 text-white hover:bg-black/70"
+                    }`}
+                  >
+                    {isSaved ? (
+                      <>
+                        <BookmarkCheck className="h-4 w-4" />
+                        <span>In Watchlist</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark className="h-4 w-4" />
+                        <span>Add to Watchlist</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </motion.div>
             </AnimatePresence>
