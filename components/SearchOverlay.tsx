@@ -1,0 +1,251 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowUpRight, Film, Loader2, Search, X } from "lucide-react";
+import { useAppContext } from "./AppProvider";
+import { deduplicateMovies, rankAndFilterMovies } from "@/lib/searchRanking";
+import { setLastOrigin } from "@/lib/storage";
+import type { CatalogResponse, Movie } from "@/lib/types";
+
+export function SearchOverlay() {
+  const { isSearchOpen, closeSearch } = useAppContext();
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Movie[]>([]);
+  const catalogPoolRef = useRef<Movie[]>([]);
+  const [source, setSource] = useState<"tmdb" | "curated">("curated");
+  const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const debounceRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const runSearch = useCallback(async (rawQuery: string) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const trimmed = rawQuery.trim();
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/tmdb/search?q=${encodeURIComponent(trimmed)}`,
+        { signal: controller.signal }
+      );
+      if (!res.ok) return;
+      const data: CatalogResponse = await res.json();
+
+      if (!trimmed) {
+        const deduped = deduplicateMovies(data.results);
+        catalogPoolRef.current = deduped;
+        setResults(deduped.slice(0, 10));
+      } else {
+        // Merge with current catalog pool if sparse / single-letter query
+        const merged =
+          trimmed.length === 1 || data.results.length < 5
+            ? deduplicateMovies([...data.results, ...catalogPoolRef.current])
+            : deduplicateMovies(data.results);
+        const ranked = rankAndFilterMovies(merged, trimmed);
+        setResults(ranked.slice(0, 10));
+      }
+      setSource(data.source);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        setResults(rankAndFilterMovies(catalogPoolRef.current, trimmed).slice(0, 10));
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isSearchOpen) {
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [isSearchOpen]);
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      void runSearch(query);
+    }, 180);
+
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [query, isSearchOpen, runSearch]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    void runSearch(query);
+  };
+
+  const handleClear = () => {
+    setQuery("");
+    inputRef.current?.focus();
+  };
+
+  const handleOpenMovie = () => {
+    setLastOrigin("search");
+    closeSearch();
+  };
+
+  const handleSeeAllInArchive = () => {
+    const trimmed = query.trim();
+    closeSearch();
+    router.push(trimmed ? `/archive?q=${encodeURIComponent(trimmed)}` : "/archive");
+  };
+
+  return (
+    <AnimatePresence>
+      {isSearchOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-20 pb-10"
+          onClick={closeSearch}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search films"
+        >
+          <motion.div
+            initial={{ opacity: 0, y: -18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <form
+              onSubmit={handleSubmit}
+              className="flex items-center gap-3 border-b border-[var(--hairline)] px-5 py-4"
+            >
+              <Search className="h-4 w-4 text-[var(--ink-muted)] shrink-0" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search title or genre (EN / TR, e.g. Sci-Fi, Dram, Bilim Kurgu)..."
+                aria-label="Search movies"
+                className="w-full bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+              />
+              {loading && (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-muted)] shrink-0" />
+              )}
+              {query && (
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  className="rounded px-2 py-1 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeSearch}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                aria-label="Close search"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </form>
+
+            <div className="max-h-[60vh] overflow-y-auto p-3">
+              {loading && results.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-[var(--ink-muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Searching catalog...</span>
+                </div>
+              ) : results.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    No films matched &ldquo;{query}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--ink-muted)] cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--hairline)]">
+                  {results.map((movie) => (
+                    <li key={movie.id}>
+                      <Link
+                        href={`/movie/${movie.id}?from=search`}
+                        onClick={handleOpenMovie}
+                        className="group flex items-center gap-4 rounded-lg px-3 py-3 transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <div
+                          className="relative h-14 w-20 shrink-0 overflow-hidden rounded-md"
+                          style={{ backgroundColor: movie.accentTone }}
+                        >
+                          {movie.backdropUrl || movie.posterUrl ? (
+                            <img
+                              src={movie.backdropUrl || movie.posterUrl || ""}
+                              alt={movie.title}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-white/60">
+                              <Film className="h-4 w-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-display text-sm font-semibold text-[var(--ink)]">
+                            {movie.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)] font-mono tabular-nums">
+                            <span>{movie.year}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{movie.rating.toFixed(1)}</span>
+                            {movie.genres[0] && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-sans">{movie.genres.slice(0, 2).join(" / ")}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-muted)] opacity-0 transition-opacity group-hover:opacity-100" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--hairline)] px-5 py-3 text-xs text-[var(--ink-muted)]">
+              <span className="truncate">
+                {source === "tmdb"
+                  ? "Live TMDB catalog · Press Enter to search"
+                  : "Curated cinema catalog · Press Enter to search"}
+              </span>
+              <button
+                type="button"
+                onClick={handleSeeAllInArchive}
+                className="font-medium text-[var(--ink)] hover:text-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open in Archive
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
