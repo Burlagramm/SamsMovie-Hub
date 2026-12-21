@@ -15,21 +15,31 @@ const EXPLORE_TABS: { value: MovieCategory; label: string }[] = [
 export default async function ExplorePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; category?: string }>;
 }) {
   const sp = await searchParams;
   const initialQuery = (sp.q || "").trim();
+  const rawCategory = sp.category as MovieCategory | undefined;
+  const validCategory =
+    rawCategory && EXPLORE_TABS.some((t) => t.value === rawCategory) ? rawCategory : null;
+
+  // When arriving from header search (?q=...) without an explicit category tab,
+  // search across all categories. Otherwise default to "trending".
+  const initialCategory: MovieCategory | null =
+    validCategory ?? (initialQuery ? null : "trending");
+
   const initialData = initialQuery
     ? await searchMovies(initialQuery, 1)
-    : await fetchDiscoverMovies("trending", 1);
+    : await fetchDiscoverMovies(initialCategory ?? "trending", 1);
 
   return (
     <CatalogBrowseClient
       title="Explore"
       eyebrow="Movies & TV Index"
-      description="Search across movies and TV shows with ranked results and English/Turkish genre matching."
+      description="Search across movies and TV shows with ranked results, category filtering, and English/Turkish genre matching."
       categories={EXPLORE_TABS}
-      initialCategory="trending"
+      initialCategory={initialCategory}
+      defaultCategory="trending"
       initialData={initialData}
       initialQuery={initialQuery}
       from="explore"

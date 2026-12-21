@@ -24,12 +24,24 @@ interface CatalogBrowseClientProps {
   description: string;
   eyebrow: string;
   categories: CategoryTab[];
-  initialCategory: MovieCategory;
+  initialCategory: MovieCategory | null;
+  defaultCategory?: MovieCategory;
   initialData: CatalogResponse;
   initialQuery?: string;
   from: NavOrigin;
   filterMediaType?: "movie" | "tv" | "all";
   layoutId: string;
+}
+
+const COMBINED_CATEGORY_PAGES = 3;
+
+function buildExploreUrl(q: string, cat: MovieCategory | null): string {
+  const params = new URLSearchParams();
+  const trimmed = q.trim();
+  if (trimmed) params.set("q", trimmed);
+  if (cat && (trimmed || cat !== "trending")) params.set("category", cat);
+  const qs = params.toString();
+  return qs ? `/explore?${qs}` : "/explore";
 }
 
 export function CatalogBrowseClient({
@@ -38,6 +50,7 @@ export function CatalogBrowseClient({
   eyebrow,
   categories,
   initialCategory,
+  defaultCategory,
   initialData,
   initialQuery = "",
   from,
@@ -45,7 +58,8 @@ export function CatalogBrowseClient({
   layoutId,
 }: CatalogBrowseClientProps) {
   const router = useRouter();
-  const [category, setCategory] = useState<MovieCategory>(initialCategory);
+  const resetCategory = defaultCategory ?? initialCategory ?? categories[0]?.value ?? "trending";
+  const [category, setCategory] = useState<MovieCategory | null>(initialCategory);
   const [genre, setGenre] = useState<string>("All");
   const [query, setQuery] = useState<string>(initialQuery);
   const [page, setPage] = useState<number>(initialData.page);
@@ -55,19 +69,25 @@ export function CatalogBrowseClient({
       : deduplicateMovies(initialData.results)
   );
   const catalogPoolRef = useRef<Movie[]>(deduplicateMovies(initialData.results));
+  const categoryPoolCacheRef = useRef<
+    Map<MovieCategory, { items: Movie[]; source: "tmdb" | "curated" }>
+  >(new Map());
   const isFirstRenderRef = useRef(true);
-  const lastPropQueryRef = useRef(initialQuery);
+  const shouldRefetchInitialRef = useRef(Boolean(initialQuery && initialCategory));
+  const lastPropKeyRef = useRef(`${initialQuery}::${initialCategory ?? ""}`);
   const [totalPages, setTotalPages] = useState<number>(initialData.totalPages);
   const [source, setSource] = useState<"tmdb" | "curated">(initialData.source);
   const [loading, setLoading] = useState<boolean>(false);
   const debounceRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Sync incoming URL ?q= updates cleanly (e.g., pressing Enter in SearchOverlay while on /explore)
+  // Sync incoming URL ?q= / ?category= updates cleanly (e.g., pressing Enter in SearchOverlay while on /explore)
   useEffect(() => {
-    if (lastPropQueryRef.current === initialQuery) return;
-    lastPropQueryRef.current = initialQuery;
+    const nextKey = `${initialQuery}::${initialCategory ?? ""}`;
+    if (lastPropKeyRef.current === nextKey) return;
+    lastPropKeyRef.current = nextKey;
     setQuery(initialQuery);
+    setCategory(initialCategory);
     setPage(1);
     setMovies(
       initialQuery
@@ -76,18 +96,69 @@ export function CatalogBrowseClient({
     );
     setTotalPages(initialData.totalPages);
     setSource(initialData.source);
-  }, [initialQuery, initialData.results, initialData.totalPages, initialData.source]);
+    if (initialQuery && initialCategory) {
+      shouldRefetchInitialRef.current = true;
+    }
+  }, [initialQuery, initialCategory, initialData.results, initialData.totalPages, initialData.source]);
 
-  // Persist current Explore URL so "Back to Explore" restores the user's query
+  // Persist current Explore URL so "Back to Explore" restores query + selected category
   useEffect(() => {
     if (from !== "explore") return;
-    const trimmed = query.trim();
-    const url = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
-    setLastExploreUrl(url);
-  }, [from, query]);
+    setLastExploreUrl(buildExploreUrl(query, category));
+  }, [from, query, category]);
+
+  const filterByMedia = useCallback(
+    (items: Movie[]) => {
+      if (filterMediaType === "all") return items;
+      return items.filter((m) =>
+        filterMediaType === "tv" ? m.mediaType === "tv" : m.mediaType !== "tv"
+      );
+    },
+    [filterMediaType]
+  );
+
+  const loadCategoryPool = useCallback(
+    async (
+      cat: MovieCategory,
+      signal: AbortSignal
+    ): Promise<{ items: Movie[]; source: "tmdb" | "curated" }> => {
+      const cached = categoryPoolCacheRef.current.get(cat);
+      if (cached && cached.items.length > 0) {
+        return cached;
+      }
+
+      const pageNums = Array.from({ length: COMBINED_CATEGORY_PAGES }, (_, i) => i + 1);
+      const settled = await Promise.allSettled(
+        pageNums.map(async (p) => {
+          const res = await fetch(
+            `/api/tmdb/discover?category=${encodeURIComponent(cat)}&page=${p}`,
+            { signal }
+          );
+          if (!res.ok) return null;
+          return (await res.json()) as CatalogResponse;
+        })
+      );
+
+      const collected: Movie[] = [];
+      let resolvedSource: "tmdb" | "curated" = "tmdb";
+      for (const entry of settled) {
+        if (entry.status !== "fulfilled" || !entry.value) continue;
+        resolvedSource = entry.value.source;
+        collected.push(...entry.value.results);
+      }
+
+      const deduped = deduplicateMovies(collected);
+      const result = { items: deduped, source: resolvedSource };
+      if (deduped.length > 0) {
+        categoryPoolCacheRef.current.set(cat, result);
+      }
+      return result;
+    },
+    []
+  );
 
   const fetchResults = useCallback(
-    async (opts: { q: string; cat: MovieCategory; gen: string; pg: number }) => {
+    async (opts: { q: string; cat: MovieCategory | null; gen: string; pg: number }) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -95,19 +166,33 @@ export function CatalogBrowseClient({
       setLoading(true);
       try {
         const trimmed = opts.q.trim();
+
+        // Combined mode: search query AND selected category (plus optional genre)
+        if (trimmed && opts.cat) {
+          const poolRes = await loadCategoryPool(opts.cat, controller.signal);
+          if (controller.signal.aborted) return;
+
+          const mediaFiltered = filterByMedia(poolRes.items);
+          let ranked = rankAndFilterMovies(mediaFiltered, trimmed);
+          if (opts.gen !== "All") {
+            ranked = ranked.filter((m) => movieMatchesGenreLabel(m, opts.gen));
+          }
+          setMovies(ranked);
+          setTotalPages(1);
+          setSource(poolRes.source);
+          return;
+        }
+
+        // Standard search across all categories OR browse by category
+        const activeCat = opts.cat ?? resetCategory;
         const url = trimmed
           ? `/api/tmdb/search?q=${encodeURIComponent(trimmed)}&page=${opts.pg}`
-          : `/api/tmdb/discover?category=${opts.cat}&genre=${encodeURIComponent(opts.gen)}&page=${opts.pg}`;
+          : `/api/tmdb/discover?category=${activeCat}&genre=${encodeURIComponent(opts.gen)}&page=${opts.pg}`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const data: CatalogResponse = await res.json();
 
-        let incoming = data.results;
-        if (filterMediaType !== "all") {
-          incoming = incoming.filter((m) =>
-            filterMediaType === "tv" ? m.mediaType === "tv" : m.mediaType !== "tv"
-          );
-        }
+        const incoming = filterByMedia(data.results);
 
         if (!trimmed) {
           const deduped = deduplicateMovies(incoming);
@@ -140,13 +225,16 @@ export function CatalogBrowseClient({
         }
       }
     },
-    [filterMediaType]
+    [filterByMedia, loadCategoryPool, resetCategory]
   );
 
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
-      return;
+      if (!shouldRefetchInitialRef.current) return;
+      shouldRefetchInitialRef.current = false;
+    } else if (shouldRefetchInitialRef.current) {
+      shouldRefetchInitialRef.current = false;
     }
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => {
@@ -161,9 +249,8 @@ export function CatalogBrowseClient({
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    const trimmed = query.trim();
     if (from === "explore") {
-      const target = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
+      const target = buildExploreUrl(query, category);
       setLastExploreUrl(target);
       router.replace(target, { scroll: false });
     }
@@ -174,7 +261,7 @@ export function CatalogBrowseClient({
   const handleClearFilters = () => {
     setQuery("");
     setGenre("All");
-    setCategory(initialCategory);
+    setCategory(resetCategory);
     setPage(1);
     if (from === "explore") {
       setLastExploreUrl("/explore");
@@ -182,7 +269,10 @@ export function CatalogBrowseClient({
     }
   };
 
-  const hasActiveFilters = Boolean(query.trim()) || genre !== "All" || category !== initialCategory;
+  const trimmedQuery = query.trim();
+  const activeCategoryLabel = categories.find((t) => t.value === category)?.label ?? null;
+  const hasActiveFilters =
+    Boolean(trimmedQuery) || genre !== "All" || category !== resetCategory;
 
   return (
     <div className="mx-auto max-w-[1320px] px-5 py-12 md:px-10 md:py-16">
@@ -214,8 +304,15 @@ export function CatalogBrowseClient({
             <button
               type="button"
               onClick={() => {
+                const nextCat = category ?? resetCategory;
                 setQuery("");
+                if (category === null) setCategory(nextCat);
                 setPage(1);
+                if (from === "explore") {
+                  const target = buildExploreUrl("", nextCat);
+                  setLastExploreUrl(target);
+                  router.replace(target, { scroll: false });
+                }
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"
               aria-label="Clear search"
@@ -229,15 +326,21 @@ export function CatalogBrowseClient({
       <div className="flex flex-col gap-5 py-7 md:flex-row md:items-center md:justify-between">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--surface)]/90 p-1">
           {categories.map((tab) => {
-            const active = category === tab.value && !query.trim();
+            const active = category === tab.value;
             return (
               <button
                 key={tab.value}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
+                  // Keep the search query and genre intact so filters combine
                   setCategory(tab.value);
                   setPage(1);
-                  setQuery("");
+                  if (from === "explore") {
+                    const target = buildExploreUrl(query, tab.value);
+                    setLastExploreUrl(target);
+                    router.replace(target, { scroll: false });
+                  }
                 }}
                 className={`relative cursor-pointer whitespace-nowrap rounded-md px-3.5 py-2 text-xs font-medium transition-colors ${
                   active
@@ -317,16 +420,41 @@ export function CatalogBrowseClient({
             <p className="font-display text-lg font-medium text-[var(--ink)]">
               No matching titles found
             </p>
-            <p className="max-w-sm text-sm text-[var(--ink-muted)]">
-              Try clearing your search term or selecting a different category.
+            <p className="max-w-md text-sm text-[var(--ink-muted)]">
+              {trimmedQuery && activeCategoryLabel && genre !== "All"
+                ? `No titles match "${trimmedQuery}" in ${activeCategoryLabel} (${genre}).`
+                : trimmedQuery && activeCategoryLabel
+                ? `No titles match "${trimmedQuery}" in ${activeCategoryLabel}.`
+                : trimmedQuery && genre !== "All"
+                ? `No titles match "${trimmedQuery}" in ${genre}.`
+                : activeCategoryLabel && genre !== "All"
+                ? `No ${genre} titles found in ${activeCategoryLabel}.`
+                : "Try clearing your search term or selecting a different category."}
             </p>
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="mt-2 cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] hover:border-[var(--ink-muted)]"
-            >
-              Clear filters
-            </button>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+              {from === "explore" && trimmedQuery && category !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory(null);
+                    setPage(1);
+                    const target = buildExploreUrl(query, null);
+                    setLastExploreUrl(target);
+                    router.replace(target, { scroll: false });
+                  }}
+                  className="cursor-pointer rounded-md bg-[var(--ink)] px-4 py-2 text-xs font-medium text-[var(--canvas)] transition-opacity hover:opacity-88"
+                >
+                  Search all categories
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="cursor-pointer rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] hover:border-[var(--ink-muted)]"
+              >
+                Clear filters
+              </button>
+            </div>
           </motion.div>
         ) : (
           <motion.div
