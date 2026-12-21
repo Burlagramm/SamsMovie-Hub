@@ -1,10 +1,4 @@
 import type { Metadata } from "next";
-import {
-  Bricolage_Grotesque,
-  Cormorant_Garamond,
-  IBM_Plex_Mono,
-  Manrope,
-} from "next/font/google";
 import "./globals.css";
 import { AppProvider } from "@/components/AppProvider";
 import { CinemaField3D } from "@/components/CinemaField3D";
@@ -14,34 +8,8 @@ import { SearchOverlay } from "@/components/SearchOverlay";
 import { AuthModal } from "@/components/AuthModal";
 import { WatchlistToast } from "@/components/WatchlistToast";
 
-const bricolage = Bricolage_Grotesque({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-bricolage",
-  display: "swap",
-});
-
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
-  variable: "--font-cormorant",
-  display: "swap",
-});
-
-const manrope = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-manrope",
-  display: "swap",
-});
-
-const ibmMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-ibm-mono",
-  display: "swap",
-});
+const GOOGLE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500;1,600&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap";
 
 export const metadata: Metadata = {
   title: "SamsMovie Hub — Curated Cinema Archive & Reviews",
@@ -76,12 +44,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html
-      lang="en"
-      className={`dark ${bricolage.variable} ${cormorant.variable} ${manrope.variable} ${ibmMono.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href={GOOGLE_FONTS_URL} />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)] antialiased">
