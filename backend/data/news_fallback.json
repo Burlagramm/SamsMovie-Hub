@@ -6,7 +6,7 @@
     "url": "https://variety.com/v/film/",
     "source": "Variety Film",
     "publishedAt": "2026-12-19T14:00:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/hero-cinema.jpg"
   },
   {
     "id": "fallback-thr-boxoffice",
@@ -15,7 +15,7 @@
     "url": "https://www.hollywoodreporter.com/c/movies/",
     "source": "The Hollywood Reporter",
     "publishedAt": "2026-12-18T18:30:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/velvet-meridian.jpg"
   },
   {
     "id": "fallback-collider-tv",
@@ -24,7 +24,7 @@
     "url": "https://collider.com/tv-news/",
     "source": "Collider",
     "publishedAt": "2026-12-17T11:15:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/glass-horizon.jpg"
   },
   {
     "id": "fallback-indiewire-restorations",
@@ -33,7 +33,7 @@
     "url": "https://www.indiewire.com/c/film/",
     "source": "IndieWire",
     "publishedAt": "2026-12-16T09:45:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/paper-harbor.jpg"
   },
   {
     "id": "fallback-variety-scores",
@@ -42,7 +42,7 @@
     "url": "https://variety.com/v/music/",
     "source": "Variety Film",
     "publishedAt": "2026-12-15T16:20:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/copper-echo.jpg"
   },
   {
     "id": "fallback-thr-awards",
@@ -51,6 +51,6 @@
     "url": "https://www.hollywoodreporter.com/t/awards/",
     "source": "The Hollywood Reporter",
     "publishedAt": "2026-12-14T20:00:00.000Z",
-    "imageUrl": null
+    "imageUrl": "/images/solstice-drift.jpg"
   }
 ]

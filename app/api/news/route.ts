@@ -16,8 +16,22 @@ const FEED_SOURCES: FeedSource[] = [
   { name: "Collider", url: "https://collider.com/feed/" },
 ];
 
+// Fixed allowlist of public article hostnames eligible for og:image enrichment
+const ALLOWED_ARTICLE_HOSTS = new Set([
+  "variety.com",
+  "www.variety.com",
+  "hollywoodreporter.com",
+  "www.hollywoodreporter.com",
+  "collider.com",
+  "www.collider.com",
+]);
+
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 4500;
+const OG_FETCH_TIMEOUT_MS = 4500;
+const MAX_OG_HTML_BYTES = 650_000;
+const MAX_OG_ENRICH_COUNT = 8;
+const MAX_REDIRECTS = 2;
 
 let cachedPayload: { data: NewsArticle[]; fetchedAt: number } | null = null;
 
@@ -154,6 +168,132 @@ async function fetchSingleFeed(feed: FeedSource): Promise<NewsArticle[]> {
   }
 }
 
+function isAllowedArticleUrl(raw: string | null | undefined): string | null {
+  const safe = isSafeHttpUrl(raw);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    if (parsed.username || parsed.password) return null;
+    if (!ALLOWED_ARTICLE_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractMetaContent(html: string, keyName: string): string | null {
+  const escaped = keyName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const keyFirst = new RegExp(
+    `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
+    "i"
+  );
+  const contentFirst = new RegExp(
+    `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["']`,
+    "i"
+  );
+  const match = html.match(keyFirst) || html.match(contentFirst);
+  if (!match) return null;
+  return isSafeHttpUrl(decodeEntities(match[1]));
+}
+
+function extractOgImageFromHtml(html: string): string | null {
+  return (
+    extractMetaContent(html, "og:image:secure_url") ||
+    extractMetaContent(html, "og:image") ||
+    extractMetaContent(html, "twitter:image:src") ||
+    extractMetaContent(html, "twitter:image")
+  );
+}
+
+async function readHtmlPrefix(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    return text.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let total = 0;
+  let html = "";
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      total += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (html.toLowerCase().includes("</head>")) break;
+    }
+    html += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return html;
+}
+
+async function fetchOgImage(articleUrl: string): Promise<string | null> {
+  let currentUrl = isAllowedArticleUrl(articleUrl);
+  if (!currentUrl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OG_FETCH_TIMEOUT_MS);
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const res = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: {
+          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+          "User-Agent": "SamsMovieHub-Reader/1.0",
+        },
+        cache: "no-store",
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) return null;
+        const resolved = new URL(location, currentUrl).toString();
+        const nextAllowed = isAllowedArticleUrl(resolved);
+        if (!nextAllowed) return null;
+        currentUrl = nextAllowed;
+        continue;
+      }
+
+      if (!res.ok) return null;
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType && !contentType.toLowerCase().includes("text/html")) return null;
+      const html = await readHtmlPrefix(res, MAX_OG_HTML_BYTES);
+      return extractOgImageFromHtml(html);
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function enrichMissingImages(items: NewsArticle[]): Promise<NewsArticle[]> {
+  const missingIndices: number[] = [];
+  for (let i = 0; i < items.length && missingIndices.length < MAX_OG_ENRICH_COUNT; i++) {
+    if (!items[i].imageUrl && isAllowedArticleUrl(items[i].url)) {
+      missingIndices.push(i);
+    }
+  }
+  if (missingIndices.length === 0) return items;
+
+  const enriched = [...items];
+  const results = await Promise.allSettled(
+    missingIndices.map((idx) => fetchOgImage(items[idx].url))
+  );
+  for (let j = 0; j < missingIndices.length; j++) {
+    const res = results[j];
+    if (res.status === "fulfilled" && res.value) {
+      const idx = missingIndices[j];
+      enriched[idx] = { ...enriched[idx], imageUrl: res.value };
+    }
+  }
+  return enriched;
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const bypassCache = searchParams.get("refresh") === "1";
@@ -191,9 +331,10 @@ export async function GET(request: Request) {
 
   if (combined.length >= 3) {
     const sliced = combined.slice(0, 18);
-    cachedPayload = { data: sliced, fetchedAt: now };
+    const enriched = await enrichMissingImages(sliced);
+    cachedPayload = { data: enriched, fetchedAt: now };
     const body: NewsApiResponse = {
-      items: sliced,
+      items: enriched,
       source: "live",
       fetchedAt: new Date(now).toISOString(),
     };

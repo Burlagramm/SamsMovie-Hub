@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -23,7 +23,21 @@ FEED_SOURCES: List[Tuple[str, str]] = [
     ("Collider", "https://collider.com/feed/"),
 ]
 
+# Fixed allowlist of public article hostnames eligible for og:image enrichment
+ALLOWED_ARTICLE_HOSTS = {
+    "variety.com",
+    "www.variety.com",
+    "hollywoodreporter.com",
+    "www.hollywoodreporter.com",
+    "collider.com",
+    "www.collider.com",
+}
+
 MAX_FEED_BYTES = 2_500_000
+MAX_OG_HTML_BYTES = 650_000
+MAX_OG_ENRICH_COUNT = 8
+OG_TIMEOUT_SECONDS = 4.5
+MAX_REDIRECTS = 2
 _news_cache: Optional[Tuple[float, List[dict]]] = None
 
 
@@ -161,6 +175,103 @@ async def _fetch_feed(source_name: str, feed_url: str) -> List[dict]:
         return []
 
 
+def is_allowed_article_url(raw: Optional[str]) -> Optional[str]:
+    safe = is_safe_http_url(raw)
+    if not safe:
+        return None
+    try:
+        parsed = urlparse(safe)
+    except ValueError:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_ARTICLE_HOSTS:
+        return None
+    return safe
+
+
+def extract_og_image_from_html(html: str) -> Optional[str]:
+    if not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    for attr_name, key in (
+        ("property", "og:image:secure_url"),
+        ("property", "og:image"),
+        ("name", "twitter:image:src"),
+        ("name", "twitter:image"),
+    ):
+        tag = soup.find("meta", attrs={attr_name: re.compile(f"^{re.escape(key)}$", re.I)})
+        if tag and tag.get("content"):
+            safe = is_safe_http_url(tag.get("content"))
+            if safe:
+                return safe
+    return None
+
+
+async def _fetch_og_image(article_url: str) -> Optional[str]:
+    current_url = is_allowed_article_url(article_url)
+    if not current_url:
+        return None
+    try:
+        async with httpx.AsyncClient(
+            timeout=OG_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            headers={
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+                "User-Agent": "SamsMovieHub-Reader/1.0",
+            },
+        ) as client:
+            for _ in range(MAX_REDIRECTS + 1):
+                async with client.stream("GET", current_url) as res:
+                    if 300 <= res.status_code < 400:
+                        location = res.headers.get("location")
+                        if not location:
+                            return None
+                        next_url = is_allowed_article_url(urljoin(current_url, location))
+                        if not next_url:
+                            return None
+                        current_url = next_url
+                        continue
+
+                    if res.status_code != 200:
+                        return None
+                    content_type = (res.headers.get("content-type") or "").lower()
+                    if content_type and "text/html" not in content_type:
+                        return None
+
+                    buf = bytearray()
+                    async for chunk in res.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) >= MAX_OG_HTML_BYTES or b"</head>" in bytes(buf).lower():
+                            break
+                    html = bytes(buf[:MAX_OG_HTML_BYTES]).decode("utf-8", errors="ignore")
+                    return extract_og_image_from_html(html)
+            return None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+async def _enrich_missing_images(items: List[dict]) -> List[dict]:
+    missing_indices = [
+        idx
+        for idx, item in enumerate(items)
+        if not item.get("imageUrl") and is_allowed_article_url(item.get("url"))
+    ][:MAX_OG_ENRICH_COUNT]
+    if not missing_indices:
+        return items
+
+    enriched = list(items)
+    results = await asyncio.gather(
+        *[_fetch_og_image(items[idx]["url"]) for idx in missing_indices],
+        return_exceptions=True,
+    )
+    for idx, res in zip(missing_indices, results):
+        if isinstance(res, str) and res:
+            enriched[idx] = {**enriched[idx], "imageUrl": res}
+    return enriched
+
+
 async def fetch_news(refresh: bool = False) -> dict:
     global _news_cache
     now = time.time()
@@ -192,7 +303,7 @@ async def fetch_news(refresh: bool = False) -> dict:
     combined.sort(key=lambda x: x.get("publishedAt", ""), reverse=True)
 
     if len(combined) >= 3:
-        sliced = combined[:18]
+        sliced = await _enrich_missing_images(combined[:18])
         _news_cache = (now, sliced)
         return {
             "items": sliced,

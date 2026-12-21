@@ -196,11 +196,13 @@ export function NewsFeedClient() {
                     />
                   </div>
                 ) : (
-                  <div className="flex h-28 items-end justify-between border-b border-[var(--hairline)] bg-[var(--surface-subtle)] p-5">
+                  <div className="flex aspect-[16/9] w-full flex-col justify-between border-b border-[var(--hairline)] bg-[var(--surface-subtle)] p-5">
+                    <div className="flex justify-end">
+                      <Newspaper className="h-5 w-5 text-[var(--ink-muted)]/70" />
+                    </div>
                     <span className="font-mono text-xs uppercase tracking-wide text-[var(--ink-muted)]">
                       {item.source}
                     </span>
-                    <Newspaper className="h-4 w-4 text-[var(--ink-muted)]" />
                   </div>
                 )}
 

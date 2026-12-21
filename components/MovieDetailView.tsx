@@ -67,6 +67,7 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
   const [userReviews, setUserReviews] = useState<MovieReview[]>([]);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
+  const [failedCastImages, setFailedCastImages] = useState<Set<string>>(new Set());
   const [origin, setOrigin] = useState<NavOrigin>(() => {
     const param = searchParams.get("from") as NavOrigin | null;
     if (param && VALID_ORIGINS.includes(param)) {
@@ -317,26 +318,70 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
         {(movie.cast.length > 0 || movie.crew.length > 0) && (
           <section className="grid grid-cols-1 gap-12 border-b border-[var(--hairline)] py-14 lg:grid-cols-12">
             {movie.cast.length > 0 && (
-              <div className="lg:col-span-7">
+              <div className={movie.crew.length > 0 ? "lg:col-span-8" : "lg:col-span-12"}>
                 <h2 className="mb-6 font-display text-xl font-semibold tracking-tight text-[var(--ink)]">
                   Principal Cast
                 </h2>
-                <ul className="divide-y divide-[var(--hairline)]">
-                  {movie.cast.map((member) => (
-                    <li
-                      key={`${member.id}-${member.name}`}
-                      className="flex items-baseline justify-between gap-4 py-3 text-sm"
-                    >
-                      <span className="font-medium text-[var(--ink)]">{member.name}</span>
-                      <span className="text-right text-[var(--ink-muted)]">{member.character}</span>
-                    </li>
-                  ))}
-                </ul>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+                  {movie.cast.map((member) => {
+                    const castKey = `${member.id}-${member.name}`;
+                    const showPhoto = Boolean(member.profileUrl) && !failedCastImages.has(castKey);
+                    const initials = member.name
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() || "")
+                      .join("");
+                    return (
+                      <article key={castKey} className="group min-w-0">
+                        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)]">
+                          {showPhoto ? (
+                            <img
+                              src={member.profileUrl || ""}
+                              alt={member.name}
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              decoding="async"
+                              onError={() =>
+                                setFailedCastImages((prev) => {
+                                  if (prev.has(castKey)) return prev;
+                                  const next = new Set(prev);
+                                  next.add(castKey);
+                                  return next;
+                                })
+                              }
+                              className="h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div
+                              className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--surface)] to-[var(--surface-subtle)]"
+                              aria-hidden="true"
+                            >
+                              <span className="font-display text-2xl font-semibold tracking-tight text-[var(--ink-muted)]/70">
+                                {initials || "?"}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="mt-2.5 min-w-0 space-y-0.5">
+                          <p className="truncate text-sm font-medium leading-snug text-[var(--ink)]">
+                            {member.name}
+                          </p>
+                          {member.character && (
+                            <p className="line-clamp-2 text-xs leading-snug text-[var(--ink-muted)]">
+                              {member.character}
+                            </p>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
             {movie.crew.length > 0 && (
-              <div className="lg:col-span-5">
+              <div className={movie.cast.length > 0 ? "lg:col-span-4" : "lg:col-span-12"}>
                 <h2 className="mb-6 font-display text-xl font-semibold tracking-tight text-[var(--ink)]">
                   Craft &amp; Crew
                 </h2>
