@@ -9,7 +9,13 @@ from urllib.parse import urlencode
 import httpx
 
 from .config import settings
-from .search_ranking import deduplicate_movies, movie_matches_genre_label, rank_and_filter_movies
+from .search_ranking import (
+    deduplicate_movies,
+    extract_matched_people,
+    format_credit_label,
+    movie_matches_genre_label,
+    rank_and_filter_movies,
+)
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CURATED_PATH = DATA_DIR / "curated_catalog.json"
@@ -95,7 +101,13 @@ def load_curated_movies() -> List[dict]:
 
 def get_curated_list() -> List[dict]:
     drop_keys = {"budget", "revenue", "status", "cast", "crew", "videos", "reviews", "similar"}
-    return [{k: v for k, v in item.items() if k not in drop_keys} for item in load_curated_movies()]
+    output: List[dict] = []
+    for item in load_curated_movies():
+        summary = {k: v for k, v in item.items() if k not in drop_keys}
+        summary["castNames"] = [str(c.get("name")) for c in (item.get("cast") or []) if isinstance(c, dict) and c.get("name")]
+        summary["crewNames"] = [str(c.get("name")) for c in (item.get("crew") or []) if isinstance(c, dict) and c.get("name")]
+        output.append(summary)
+    return output
 
 
 def get_curated_detail(item_id: str) -> Optional[dict]:
@@ -166,6 +178,7 @@ def _map_tmdb_item(raw: dict, media_type: str = "movie", category: Optional[str]
         "aspectRatio": "2.39:1",
         "categories": [category] if category else ["trending"],
         "source": "tmdb",
+        "popularity": float(raw["popularity"]) if isinstance(raw.get("popularity"), (int, float)) else None,
     }
 
 
@@ -281,13 +294,117 @@ async def fetch_home_shelves() -> dict:
     }
 
 
+TALK_OR_NEWS_GENRES = {10763, 10767}
+
+
+def _is_self_or_guest(character: object) -> bool:
+    if not isinstance(character, str):
+        return False
+    norm = character.strip().lower()
+    return (
+        norm == "self"
+        or norm.startswith("self -")
+        or norm.startswith("self (")
+        or "uncredited" in norm
+        or "archive footage" in norm
+    )
+
+
+def _person_credit_score(movie: dict, is_self: bool = False) -> float:
+    import math
+    mt = movie.get("matchType")
+    role_boost = 40.0 if mt == "director" else (20.0 if mt == "crew" else 10.0)
+    bill = movie.get("billingOrder")
+    bill_boost = max(0, 15 - int(bill)) if bill is not None else 0
+    vote_score = math.log10(max(1, int(movie.get("voteCount") or 0)) + 1) * 18.0
+    pop_score = min(25.0, math.log10(max(1.0, float(movie.get("popularity") or 0.0)) + 1) * 12.0)
+    rating_score = float(movie.get("rating") or 0.0) * 1.5
+    return role_boost + bill_boost + vote_score + pop_score + rating_score - (35.0 if is_self else 0.0)
+
+
+async def _fetch_person_credits(person: dict) -> Tuple[dict, List[dict]]:
+    person_id = person.get("id")
+    person_name = sanitize_title(person.get("name"))
+    data = await _tmdb_fetch(f"/person/{person_id}/combined_credits", {"language": "en-US"})
+
+    scored: List[Tuple[float, dict]] = []
+    if data:
+        allowed_crew_jobs = {
+            "Director",
+            "Series Director",
+            "Creator",
+            "Screenplay",
+            "Writer",
+            "Executive Producer",
+            "Director of Photography",
+            "Original Music Composer",
+        }
+        for item in data.get("crew") or []:
+            if not isinstance(item, dict) or item.get("media_type") not in ("movie", "tv"):
+                continue
+            genre_ids = item.get("genre_ids") or []
+            if item.get("media_type") == "tv" and any(gid in TALK_OR_NEWS_GENRES for gid in genre_ids):
+                continue
+            job = str(item.get("job") or "")
+            if job not in allowed_crew_jobs:
+                continue
+            media_type = "tv" if item.get("media_type") == "tv" else "movie"
+            is_director = job in ("Director", "Series Director", "Creator")
+            mapped = _map_tmdb_item(item, media_type)
+            role = "director" if is_director else "crew"
+            movie = {
+                **mapped,
+                "director": person_name if is_director else mapped["director"],
+                "matchType": role,
+                "matchLabel": (
+                    format_credit_label("director", person_name, media_type)
+                    if is_director
+                    else f"{job}: {person_name}"
+                ),
+                "billingOrder": 0 if is_director else 1,
+            }
+            scored.append((_person_credit_score(movie, False), movie))
+
+        for item in data.get("cast") or []:
+            if not isinstance(item, dict) or item.get("media_type") not in ("movie", "tv"):
+                continue
+            genre_ids = item.get("genre_ids") or []
+            if item.get("media_type") == "tv" and any(gid in TALK_OR_NEWS_GENRES for gid in genre_ids):
+                continue
+            media_type = "tv" if item.get("media_type") == "tv" else "movie"
+            mapped = _map_tmdb_item(item, media_type)
+            order = int(item["order"]) if isinstance(item.get("order"), (int, float)) else 99
+            movie = {
+                **mapped,
+                "castNames": [person_name],
+                "matchType": "cast",
+                "matchLabel": format_credit_label("cast", person_name, media_type),
+                "billingOrder": order,
+            }
+            scored.append((_person_credit_score(movie, _is_self_or_guest(item.get("character"))), movie))
+
+    scored.sort(key=lambda pair: -pair[0])
+    capped = deduplicate_movies([m for _, m in scored])[:24]
+    profile_path = person.get("profile_path")
+    return (
+        {
+            "id": str(person_id),
+            "name": person_name,
+            "knownForDepartment": str(person.get("known_for_department") or "Acting"),
+            "profileUrl": f"{settings.tmdb_image_base}/w185{profile_path}" if profile_path else None,
+            "creditCount": len(capped),
+        },
+        capped,
+    )
+
+
 async def search_movies(query: str, page: int = 1) -> dict:
     cleaned = query.strip()
     safe_page = max(1, min(20, int(page)))
     if not cleaned:
         return await fetch_discover_movies("trending", safe_page)
 
-    movie_data, tv_data = await asyncio.gather(
+    tasks = [
         _tmdb_fetch(
             "/search/movie",
             {"query": cleaned, "page": str(safe_page), "include_adult": "false", "language": "en-US"},
@@ -296,11 +413,25 @@ async def search_movies(query: str, page: int = 1) -> dict:
             "/search/tv",
             {"query": cleaned, "page": str(safe_page), "include_adult": "false", "language": "en-US"},
         ),
-    )
+    ]
+    if safe_page == 1 and len(cleaned) >= 2:
+        tasks.append(
+            _tmdb_fetch(
+                "/search/person",
+                {"query": cleaned, "page": "1", "include_adult": "false", "language": "en-US"},
+            )
+        )
+
+    fetched = await asyncio.gather(*tasks)
+    movie_data = fetched[0]
+    tv_data = fetched[1]
+    person_data = fetched[2] if len(fetched) > 2 else None
 
     curated_pool = get_curated_list()
-    has_tmdb = (movie_data and isinstance(movie_data.get("results"), list)) or (
-        tv_data and isinstance(tv_data.get("results"), list)
+    has_tmdb = (
+        (movie_data and isinstance(movie_data.get("results"), list))
+        or (tv_data and isinstance(tv_data.get("results"), list))
+        or (person_data and isinstance(person_data.get("results"), list))
     )
 
     if has_tmdb:
@@ -314,24 +445,49 @@ async def search_movies(query: str, page: int = 1) -> dict:
             for item in (tv_data or {}).get("results", [])
             if isinstance(item, dict)
         ]
-        merged_pool = deduplicate_movies([*tmdb_movies, *tmdb_tv])
+
+        top_people: List[dict] = []
+        seen_names: set = set()
+        for p in (person_data or {}).get("results", []):
+            if not isinstance(p, dict) or not isinstance(p.get("id"), int):
+                continue
+            norm_name = sanitize_title(p.get("name")).lower()
+            if not norm_name or norm_name in seen_names:
+                continue
+            seen_names.add(norm_name)
+            top_people.append(p)
+            if len(top_people) >= 3:
+                break
+
+        credit_bundles = (
+            await asyncio.gather(*[_fetch_person_credits(p) for p in top_people])
+            if safe_page == 1 and top_people
+            else []
+        )
+
+        matched_people: List[dict] = []
+        credit_movies: List[dict] = []
+        for person_info, person_credits in credit_bundles:
+            if person_credits:
+                matched_people.append(person_info)
+                credit_movies.extend(person_credits)
+
+        merged_pool = deduplicate_movies([*tmdb_movies, *tmdb_tv, *credit_movies])
 
         if len(cleaned) == 1 or len(merged_pool) < 6:
-            trending_fb = await _tmdb_fetch("/trending/all/week", {"page": "1", "language": "en-US"})
-            fb_mapped = [
-                _map_tmdb_item(item, "tv" if item.get("media_type") == "tv" else "movie", "trending")
-                for item in (trending_fb or {}).get("results", [])
-                if isinstance(item, dict) and item.get("media_type") in ("movie", "tv")
-            ]
-            merged_pool = deduplicate_movies([*merged_pool, *fb_mapped, *curated_pool])
+            merged_pool = deduplicate_movies([*merged_pool, *curated_pool])
 
         ranked = rank_and_filter_movies(merged_pool, cleaned)
+        if not matched_people:
+            matched_people = extract_matched_people(ranked, cleaned)
+
         total_pages = min(
             max(int((movie_data or {}).get("total_pages") or 1), int((tv_data or {}).get("total_pages") or 1)),
             20,
         )
         return {
             "results": ranked,
+            "matchedPeople": matched_people,
             "page": int((movie_data or {}).get("page") or 1),
             "totalPages": total_pages,
             "totalResults": len(ranked),
@@ -341,6 +497,7 @@ async def search_movies(query: str, page: int = 1) -> dict:
     ranked_curated = rank_and_filter_movies(curated_pool, cleaned)
     return {
         "results": ranked_curated,
+        "matchedPeople": extract_matched_people(ranked_curated, cleaned),
         "page": 1,
         "totalPages": 1,
         "totalResults": len(ranked_curated),

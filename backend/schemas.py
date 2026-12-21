@@ -15,6 +15,17 @@ MovieCategory = Literal[
 ]
 
 
+MatchType = Literal["title", "metadata", "director", "cast", "crew"]
+
+
+class MatchedPerson(BaseModel):
+    id: str
+    name: str
+    knownForDepartment: str = "Acting"
+    profileUrl: Optional[str] = None
+    creditCount: int = 0
+
+
 class Movie(BaseModel):
     id: str
     tmdbId: Optional[int] = None
@@ -38,6 +49,13 @@ class Movie(BaseModel):
     aspectRatio: str = "2.39:1"
     categories: List[MovieCategory] = Field(default_factory=list)
     source: Literal["tmdb", "curated"] = "curated"
+    tags: List[str] = Field(default_factory=list)
+    castNames: List[str] = Field(default_factory=list)
+    crewNames: List[str] = Field(default_factory=list)
+    matchType: Optional[MatchType] = None
+    matchLabel: Optional[str] = None
+    billingOrder: Optional[int] = None
+    popularity: Optional[float] = None
 
 
 class CastMember(BaseModel):
@@ -89,6 +107,7 @@ class MovieDetail(Movie):
 
 class CatalogResponse(BaseModel):
     results: List[Movie]
+    matchedPeople: List[MatchedPerson] = Field(default_factory=list)
     page: int
     totalPages: int
     totalResults: int

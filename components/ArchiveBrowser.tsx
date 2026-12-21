@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, Search, X } from "lucide-react";
-import type { CatalogResponse, Movie, MovieCategory } from "@/lib/types";
+import { Loader2, Search, User, X } from "lucide-react";
+import type { CatalogResponse, MatchedPerson, Movie, MovieCategory } from "@/lib/types";
 import { CURATED_GENRES } from "@/lib/curatedCatalog";
 import {
   deduplicateMovies,
+  extractMatchedPeople,
   movieMatchesGenreLabel,
   rankAndFilterMovies,
 } from "@/lib/searchRanking";
@@ -33,6 +34,11 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
     initialQuery
       ? rankAndFilterMovies(initialData.results, initialQuery)
       : deduplicateMovies(initialData.results)
+  );
+  const [matchedPeople, setMatchedPeople] = useState<MatchedPerson[]>(
+    initialQuery
+      ? initialData.matchedPeople ?? extractMatchedPeople(initialData.results, initialQuery)
+      : []
   );
   const catalogPoolRef = useRef<Movie[]>(deduplicateMovies(initialData.results));
   const isFirstRenderRef = useRef(true);
@@ -66,6 +72,7 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
               ? deduped.filter((m) => movieMatchesGenreLabel(m, opts.gen))
               : deduped
           );
+          setMatchedPeople([]);
         } else {
           // Merge current catalog pool when single-letter or sparse TMDB search occurs
           const merged =
@@ -77,12 +84,18 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
             ranked = ranked.filter((m) => movieMatchesGenreLabel(m, opts.gen));
           }
           setMovies(ranked);
+          setMatchedPeople(
+            data.matchedPeople && data.matchedPeople.length > 0
+              ? data.matchedPeople
+              : extractMatchedPeople(ranked, trimmed)
+          );
         }
         setTotalPages(data.totalPages);
         setSource(data.source);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setMovies([]);
+          setMatchedPeople([]);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -160,8 +173,8 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
               setQuery(e.target.value);
               setPage(1);
             }}
-            placeholder="Search titles or genres (EN / TR)..."
-            aria-label="Search archive movies"
+            placeholder="Search titles, directors, actors, or genres..."
+            aria-label="Search archive movies, shows, and people"
             className="h-11 w-full rounded-md border border-[var(--hairline)] bg-[var(--surface)]/92 pl-10 pr-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--ink-muted)] focus:outline-none"
           />
           {query && (
@@ -252,7 +265,7 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
             <Loader2 className="h-5 w-5 animate-spin" />
             <span>Loading archive...</span>
           </motion.div>
-        ) : movies.length === 0 ? (
+        ) : movies.length === 0 && matchedPeople.length === 0 ? (
           <motion.div
             key="empty"
             initial={{ opacity: 0, y: 10 }}
@@ -261,7 +274,7 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
             className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)]/80 p-10 text-center"
           >
             <p className="font-display text-lg font-medium text-[var(--ink)]">
-              No matching films found
+              No matching titles or credits found
             </p>
             <p className="max-w-sm text-sm text-[var(--ink-muted)]">
               Try clearing your search term or switching back to All genres.
@@ -281,17 +294,61 @@ export function ArchiveBrowser({ initialData, initialQuery = "" }: ArchiveBrowse
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
-            className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3"
+            className="space-y-8"
           >
-            {movies.map((movie, idx) => (
-              <FilmCard
-                key={movie.id}
-                movie={movie}
-                variant="standard"
-                index={idx}
-                from="archive"
-              />
-            ))}
+            {query.trim() && matchedPeople.length > 0 && (
+              <div className="border-b border-[var(--hairline)] pb-6">
+                <p className="mb-3 text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Matching people
+                </p>
+                <div className="flex flex-wrap gap-2.5">
+                  {matchedPeople.slice(0, 8).map((person) => (
+                    <button
+                      key={String(person.id)}
+                      type="button"
+                      onClick={() => {
+                        setQuery(person.name);
+                        setPage(1);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-left transition-colors hover:border-[var(--ink-muted)]"
+                    >
+                      {person.profileUrl ? (
+                        <img
+                          src={person.profileUrl}
+                          alt={person.name}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
+                          <User className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      <span className="text-xs font-medium text-[var(--ink)]">
+                        {person.name}
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        {person.creditCount} {person.creditCount === 1 ? "credit" : "credits"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {movies.length > 0 && (
+              <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+                {movies.map((movie, idx) => (
+                  <FilmCard
+                    key={movie.id}
+                    movie={movie}
+                    variant="standard"
+                    index={idx}
+                    from="archive"
+                  />
+                ))}
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

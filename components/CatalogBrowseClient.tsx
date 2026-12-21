@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, Search, X } from "lucide-react";
-import type { CatalogResponse, Movie, MovieCategory } from "@/lib/types";
+import { Loader2, Search, User, X } from "lucide-react";
+import type { CatalogResponse, MatchedPerson, Movie, MovieCategory } from "@/lib/types";
 import { CURATED_GENRES } from "@/lib/curatedCatalog";
 import {
   deduplicateMovies,
+  extractMatchedPeople,
   movieMatchesGenreLabel,
   rankAndFilterMovies,
 } from "@/lib/searchRanking";
@@ -68,6 +69,11 @@ export function CatalogBrowseClient({
       ? rankAndFilterMovies(initialData.results, initialQuery)
       : deduplicateMovies(initialData.results)
   );
+  const [matchedPeople, setMatchedPeople] = useState<MatchedPerson[]>(
+    initialQuery
+      ? initialData.matchedPeople ?? extractMatchedPeople(initialData.results, initialQuery)
+      : []
+  );
   const catalogPoolRef = useRef<Movie[]>(deduplicateMovies(initialData.results));
   const categoryPoolCacheRef = useRef<
     Map<MovieCategory, { items: Movie[]; source: "tmdb" | "curated" }>
@@ -89,17 +95,21 @@ export function CatalogBrowseClient({
     setQuery(initialQuery);
     setCategory(initialCategory);
     setPage(1);
-    setMovies(
+    const nextMovies = initialQuery
+      ? rankAndFilterMovies(initialData.results, initialQuery)
+      : deduplicateMovies(initialData.results);
+    setMovies(nextMovies);
+    setMatchedPeople(
       initialQuery
-        ? rankAndFilterMovies(initialData.results, initialQuery)
-        : deduplicateMovies(initialData.results)
+        ? initialData.matchedPeople ?? extractMatchedPeople(nextMovies, initialQuery)
+        : []
     );
     setTotalPages(initialData.totalPages);
     setSource(initialData.source);
     if (initialQuery && initialCategory) {
       shouldRefetchInitialRef.current = true;
     }
-  }, [initialQuery, initialCategory, initialData.results, initialData.totalPages, initialData.source]);
+  }, [initialQuery, initialCategory, initialData.results, initialData.matchedPeople, initialData.totalPages, initialData.source]);
 
   // Persist current Explore URL so "Back to Explore" restores query + selected category
   useEffect(() => {
@@ -178,6 +188,7 @@ export function CatalogBrowseClient({
             ranked = ranked.filter((m) => movieMatchesGenreLabel(m, opts.gen));
           }
           setMovies(ranked);
+          setMatchedPeople(extractMatchedPeople(ranked, trimmed));
           setTotalPages(1);
           setSource(poolRes.source);
           return;
@@ -202,6 +213,7 @@ export function CatalogBrowseClient({
               ? deduped.filter((m) => movieMatchesGenreLabel(m, opts.gen))
               : deduped
           );
+          setMatchedPeople([]);
         } else {
           const merged =
             trimmed.length === 1 || incoming.length < 5
@@ -212,12 +224,18 @@ export function CatalogBrowseClient({
             ranked = ranked.filter((m) => movieMatchesGenreLabel(m, opts.gen));
           }
           setMovies(ranked);
+          setMatchedPeople(
+            data.matchedPeople && data.matchedPeople.length > 0
+              ? data.matchedPeople
+              : extractMatchedPeople(ranked, trimmed)
+          );
         }
         setTotalPages(data.totalPages);
         setSource(data.source);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setMovies([]);
+          setMatchedPeople([]);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -296,7 +314,7 @@ export function CatalogBrowseClient({
               setQuery(e.target.value);
               setPage(1);
             }}
-            placeholder="Search titles or genres (EN / TR)..."
+            placeholder="Search titles, directors, actors, or genres..."
             aria-label={`Search ${title}`}
             className="h-11 w-full rounded-md border border-[var(--hairline)] bg-[var(--surface)]/92 pl-10 pr-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--ink-muted)] focus:outline-none"
           />
@@ -409,7 +427,7 @@ export function CatalogBrowseClient({
             <Loader2 className="h-5 w-5 animate-spin" />
             <span>Loading {title.toLowerCase()}...</span>
           </motion.div>
-        ) : movies.length === 0 ? (
+        ) : movies.length === 0 && matchedPeople.length === 0 ? (
           <motion.div
             key="empty"
             initial={{ opacity: 0, y: 10 }}
@@ -418,15 +436,15 @@ export function CatalogBrowseClient({
             className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)]/80 p-10 text-center"
           >
             <p className="font-display text-lg font-medium text-[var(--ink)]">
-              No matching titles found
+              No matching titles or credits found
             </p>
             <p className="max-w-md text-sm text-[var(--ink-muted)]">
               {trimmedQuery && activeCategoryLabel && genre !== "All"
-                ? `No titles match "${trimmedQuery}" in ${activeCategoryLabel} (${genre}).`
+                ? `No titles or credits match "${trimmedQuery}" in ${activeCategoryLabel} (${genre}).`
                 : trimmedQuery && activeCategoryLabel
-                ? `No titles match "${trimmedQuery}" in ${activeCategoryLabel}.`
+                ? `No titles or credits match "${trimmedQuery}" in ${activeCategoryLabel}.`
                 : trimmedQuery && genre !== "All"
-                ? `No titles match "${trimmedQuery}" in ${genre}.`
+                ? `No titles or credits match "${trimmedQuery}" in ${genre}.`
                 : activeCategoryLabel && genre !== "All"
                 ? `No ${genre} titles found in ${activeCategoryLabel}.`
                 : "Try clearing your search term or selecting a different category."}
@@ -463,17 +481,67 @@ export function CatalogBrowseClient({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
-            className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:gap-x-6 lg:grid-cols-4"
+            className="space-y-8"
           >
-            {movies.map((movie, idx) => (
-              <FilmCard
-                key={movie.id}
-                movie={movie}
-                variant="portrait"
-                index={idx}
-                from={from}
-              />
-            ))}
+            {trimmedQuery && matchedPeople.length > 0 && (
+              <div className="border-b border-[var(--hairline)] pb-6">
+                <p className="mb-3 text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Matching people
+                </p>
+                <div className="flex flex-wrap gap-2.5">
+                  {matchedPeople.slice(0, 8).map((person) => (
+                    <button
+                      key={String(person.id)}
+                      type="button"
+                      onClick={() => {
+                        setQuery(person.name);
+                        setPage(1);
+                        if (from === "explore") {
+                          const target = buildExploreUrl(person.name, null);
+                          setCategory(null);
+                          setLastExploreUrl(target);
+                          router.replace(target, { scroll: false });
+                        }
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-left transition-colors hover:border-[var(--ink-muted)]"
+                    >
+                      {person.profileUrl ? (
+                        <img
+                          src={person.profileUrl}
+                          alt={person.name}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
+                          <User className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      <span className="text-xs font-medium text-[var(--ink)]">
+                        {person.name}
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        {person.creditCount} {person.creditCount === 1 ? "credit" : "credits"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {movies.length > 0 && (
+              <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:gap-x-6 lg:grid-cols-4">
+                {movies.map((movie, idx) => (
+                  <FilmCard
+                    key={movie.id}
+                    movie={movie}
+                    variant="portrait"
+                    index={idx}
+                    from={from}
+                  />
+                ))}
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

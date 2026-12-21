@@ -113,13 +113,18 @@ export function FilmCard({
               <span>{movie.genres[0]}</span>
             </>
           )}
-          {movie.director && (
+          {movie.director && !(movie.matchType === "director" && movie.matchLabel) && (
             <>
               <span aria-hidden="true">·</span>
               <span className="truncate">{movie.director}</span>
             </>
           )}
         </div>
+        {movie.matchLabel && (
+          <p className="mt-1.5 truncate text-xs font-medium text-[var(--accent)]">
+            {movie.matchLabel}
+          </p>
+        )}
       </Link>
     </motion.article>
   );
