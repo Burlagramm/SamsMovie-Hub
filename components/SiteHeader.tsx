@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { LogOut, Menu, Search, User, X } from "lucide-react";
+import { LogOut, Menu, Moon, Search, Sun, User, X } from "lucide-react";
 import { useState } from "react";
 import { useAppContext } from "./AppProvider";
 
@@ -16,7 +16,7 @@ const NAV_ITEMS = [
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const { openSearch, session, openAuth, logOut } = useAppContext();
+  const { openSearch, session, openAuth, logOut, theme, toggleTheme } = useAppContext();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
@@ -67,6 +67,20 @@ export function SiteHeader() {
           >
             <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="hidden sm:inline">Search</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
 
           {session ? (
