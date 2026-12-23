@@ -74,8 +74,30 @@ function asModelId(value: string | undefined): ChatModelId {
   return DEFAULT_CHAT_MODEL;
 }
 
+async function parseApiJson<T = Record<string, unknown>>(
+  res: Response,
+  fallbackError: string,
+): Promise<T> {
+  const text = await res.text();
+  if (!text) {
+    if (!res.ok) {
+      throw new Error(fallbackError);
+    }
+    return {} as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      res.status >= 500
+        ? "The server encountered an error. Please try again in a moment."
+        : fallbackError,
+    );
+  }
+}
+
 export function ChatClient() {
-  const { firebaseUser, firebaseAuthReady, signInGoogle } = useAppContext();
+  const { session, firebaseAuthReady, signInGoogle, openAuth } = useAppContext();
 
   const [threads, setThreads] = useState<ChatThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
@@ -126,7 +148,11 @@ export function ChatClient() {
       setError(null);
       try {
         const res = await authFetch(`/api/chat/threads/${threadId}`);
-        const data = await res.json();
+        const data = await parseApiJson<{
+          error?: string;
+          messages?: ChatMessageItem[];
+          thread?: ChatThreadSummary;
+        }>(res, "Could not load conversation.");
         if (!res.ok) {
           throw new Error(data.error || "Could not load conversation.");
         }
@@ -148,7 +174,10 @@ export function ChatClient() {
     setError(null);
     try {
       const res = await authFetch("/api/chat/threads");
-      const data = await res.json();
+      const data = await parseApiJson<{
+        error?: string;
+        threads?: ChatThreadSummary[];
+      }>(res, "Could not load conversations.");
       if (!res.ok) {
         throw new Error(data.error || "Could not load conversations.");
       }
@@ -172,7 +201,7 @@ export function ChatClient() {
 
   useEffect(() => {
     if (!firebaseAuthReady) return;
-    if (!firebaseUser) {
+    if (!session) {
       setThreads([]);
       setActiveThreadId(null);
       setMessages([]);
@@ -180,16 +209,16 @@ export function ChatClient() {
       return;
     }
     fetchThreads();
-  }, [firebaseAuthReady, firebaseUser, fetchThreads]);
+  }, [firebaseAuthReady, session, fetchThreads]);
 
   useEffect(() => {
-    if (!firebaseUser || activeThreadId === null) return;
+    if (!session || activeThreadId === null) return;
     if (skipNextFetchThreadIdRef.current === activeThreadId) {
       skipNextFetchThreadIdRef.current = null;
       return;
     }
     fetchMessages(activeThreadId);
-  }, [firebaseUser, activeThreadId, fetchMessages]);
+  }, [session, activeThreadId, fetchMessages]);
 
   const handleGoogleSignIn = async () => {
     setError(null);
@@ -234,11 +263,14 @@ export function ChatClient() {
             model: nextModel,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) {
+        const data = await parseApiJson<{ error?: string; thread?: ChatThreadSummary }>(
+          res,
+          "Could not start a new conversation.",
+        );
+        if (!res.ok || !data.thread) {
           throw new Error(data.error || "Could not start a new conversation.");
         }
-        const created = data.thread as ChatThreadSummary;
+        const created = data.thread;
         skipNextFetchThreadIdRef.current = created.id;
         setThreads((prev) => [created, ...prev]);
         setActiveThreadId(created.id);
@@ -264,7 +296,10 @@ export function ChatClient() {
         method: "DELETE",
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = await parseApiJson<{ error?: string }>(
+          res,
+          "Could not delete conversation.",
+        ).catch(() => ({ error: undefined }));
         throw new Error(data.error || "Could not delete conversation.");
       }
       setThreads((prev) => {
@@ -290,21 +325,25 @@ export function ChatClient() {
       systemInstruction?: string;
       model?: ChatModelId;
     }) => {
-      if (!activeThreadId || !firebaseUser) return;
+      if (!activeThreadId || !session) return;
       try {
         const res = await authFetch(`/api/chat/threads/${activeThreadId}`, {
           method: "PATCH",
           body: JSON.stringify(patch),
         });
         if (!res.ok) return;
-        const data = await res.json();
-        const updated = data.thread as ChatThreadSummary;
+        const data = await parseApiJson<{ thread?: ChatThreadSummary }>(
+          res,
+          "Could not update conversation.",
+        );
+        if (!data.thread) return;
+        const updated = data.thread;
         setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       } catch {
         // Settings will still be sent on the next message turn.
       }
     },
-    [activeThreadId, firebaseUser],
+    [activeThreadId, session],
   );
 
   const handleSelectRole = (nextRole: Exclude<ChatRolePresetId, "custom">) => {
@@ -336,7 +375,7 @@ export function ChatClient() {
   const sendMessage = useCallback(
     async (textToSend?: string) => {
       const content = (textToSend ?? draft).trim();
-      if (!content || sending || !firebaseUser) return;
+      if (!content || sending || !session) return;
       setError(null);
       setSending(true);
       setDraft("");
@@ -374,14 +413,19 @@ export function ChatClient() {
               rolePreset === "custom" ? customInstruction : getRolePreset(rolePreset).systemInstruction,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) {
+        const data = await parseApiJson<{
+          error?: string;
+          userMessage?: ChatMessageItem;
+          assistantMessage?: ChatMessageItem;
+          thread?: ChatThreadSummary;
+        }>(res, "Could not send message.");
+        if (!res.ok || !data.userMessage || !data.assistantMessage) {
           throw new Error(data.error || "Could not send message.");
         }
 
-        const userMsg = data.userMessage as ChatMessageItem;
-        const assistantMsg = data.assistantMessage as ChatMessageItem;
-        const updatedThread = data.thread as ChatThreadSummary | undefined;
+        const userMsg = data.userMessage;
+        const assistantMsg = data.assistantMessage;
+        const updatedThread = data.thread;
 
         setMessages((prev) => [
           ...prev.filter((m) => m.id !== tempId),
@@ -409,7 +453,7 @@ export function ChatClient() {
       createNewThread,
       customInstruction,
       draft,
-      firebaseUser,
+      session,
       model,
       rolePreset,
       sending,
@@ -431,7 +475,7 @@ export function ChatClient() {
     );
   }
 
-  if (!firebaseUser) {
+  if (!session) {
     return (
       <div className="mx-auto max-w-[1320px] px-5 py-14 md:px-10 md:py-20">
         <div className="mx-auto max-w-xl rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-8 md:p-10">
@@ -501,6 +545,14 @@ export function ChatClient() {
               </svg>
             )}
             <span className="whitespace-nowrap">Continue with Google</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openAuth("login")}
+            className="mt-2.5 inline-flex h-11 w-full items-center justify-center rounded-lg border border-[var(--hairline)] bg-[var(--canvas)] px-5 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] cursor-pointer"
+          >
+            Sign in with email &amp; password
           </button>
         </div>
       </div>

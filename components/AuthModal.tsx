@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, X } from "lucide-react";
-import { logInDemoUser, signUpDemoUser } from "@/lib/auth";
+import { AuthApiError, mapFirebaseAuthError, normalizeEmail } from "@/lib/auth";
 import { useAppContext } from "./AppProvider";
 
 export function AuthModal() {
@@ -12,21 +12,36 @@ export function AuthModal() {
     closeAuth,
     authMode,
     setAuthMode,
-    refreshAuth,
     signInGoogle,
+    signInEmail,
+    signUpEmail,
     pendingWatchlistMovie,
     completePendingWatchlist,
   } = useAppContext();
-  const [username, setUsername] = useState("");
+
+  const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
-  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [highlightGoogle, setHighlightGoogle] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const preserveErrorOnModeSwitchRef = useRef(false);
+
+  useEffect(() => {
+    if (preserveErrorOnModeSwitchRef.current) {
+      preserveErrorOnModeSwitchRef.current = false;
+      setPassword((prev) => (prev === "" ? prev : ""));
+      return;
+    }
+    setError((prev) => (prev === null ? prev : null));
+    setHighlightGoogle(false);
+    setPassword((prev) => (prev === "" ? prev : ""));
+  }, [authMode, isAuthOpen]);
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setHighlightGoogle(false);
     setGoogleLoading(true);
     try {
       await signInGoogle();
@@ -40,44 +55,60 @@ export function AuthModal() {
       if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
         return;
       }
-      setError("Could not complete Google sign-in. Please try again.");
+      setError(mapFirebaseAuthError(err, "google"));
     } finally {
       setGoogleLoading(false);
     }
   };
 
-  useEffect(() => {
-    setError((prev) => (prev === null ? prev : null));
-    setPassword((prev) => (prev === "" ? prev : ""));
-  }, [authMode, isAuthOpen]);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setHighlightGoogle(false);
+
+    const normalized = normalizeEmail(email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    if (authMode === "signup" && displayName.trim().length < 2) {
+      setError("Display name must be at least 2 characters.");
+      return;
+    }
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (authMode === "signup") {
-        const res = await signUpDemoUser({ username, email, password });
-        if (!res.ok) {
-          setError(res.error);
-          return;
-        }
+        await signUpEmail({
+          displayName: displayName.trim(),
+          email: normalized,
+          password,
+        });
       } else {
-        const res = await logInDemoUser({ identifier, password });
-        if (!res.ok) {
-          setError(res.error);
-          return;
-        }
+        await signInEmail({
+          email: normalized,
+          password,
+        });
       }
-      refreshAuth();
       completePendingWatchlist();
-      setUsername("");
+      setDisplayName("");
       setEmail("");
-      setIdentifier("");
       setPassword("");
       closeAuth();
-    } catch {
-      setError("Something went wrong. Please try again.");
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        if (err.code === "GOOGLE_ACCOUNT_EXISTS" || err.code === "USE_GOOGLE_SIGN_IN") {
+          setHighlightGoogle(true);
+        } else if (err.code === "EMAIL_EXISTS" && authMode === "signup") {
+          preserveErrorOnModeSwitchRef.current = true;
+          setAuthMode("login");
+        }
+      }
+      setError(mapFirebaseAuthError(err, authMode));
     } finally {
       setSubmitting(false);
     }
@@ -111,7 +142,8 @@ export function AuthModal() {
                   {authMode === "signup" ? "Create account" : "Welcome back"}
                 </h2>
                 <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  Sign in to save your watchlist and personal reviews.
+                  Sign in with Google or email to keep one unified account for your watchlist,
+                  reviews, and chats.
                 </p>
               </div>
               <button
@@ -137,7 +169,11 @@ export function AuthModal() {
                 type="button"
                 onClick={handleGoogleSignIn}
                 disabled={googleLoading || submitting}
-                className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-4 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] disabled:opacity-50 cursor-pointer"
+                className={`inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border px-4 text-sm font-medium text-[var(--ink)] transition-colors disabled:opacity-50 cursor-pointer ${
+                  highlightGoogle
+                    ? "border-[var(--accent)] bg-[var(--accent)]/10 ring-2 ring-[var(--accent)]/30"
+                    : "border-[var(--hairline)] bg-[var(--canvas)] hover:border-[var(--ink-muted)]"
+                }`}
               >
                 {googleLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -197,65 +233,45 @@ export function AuthModal() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
-              {authMode === "signup" ? (
-                <>
-                  <div>
-                    <label
-                      htmlFor="auth-username"
-                      className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
-                    >
-                      Username
-                    </label>
-                    <input
-                      id="auth-username"
-                      type="text"
-                      required
-                      autoComplete="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="e.g. sam_viewer"
-                      className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-muted)] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="auth-email"
-                      className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
-                    >
-                      Email
-                    </label>
-                    <input
-                      id="auth-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-muted)] focus:outline-none"
-                    />
-                  </div>
-                </>
-              ) : (
+              {authMode === "signup" && (
                 <div>
                   <label
-                    htmlFor="auth-identifier"
+                    htmlFor="auth-display-name"
                     className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
                   >
-                    Email or username
+                    Display name
                   </label>
                   <input
-                    id="auth-identifier"
+                    id="auth-display-name"
                     type="text"
                     required
-                    autoComplete="username"
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="you@example.com"
+                    autoComplete="name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="e.g. Sam"
                     className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-muted)] focus:outline-none"
                   />
                 </div>
               )}
+
+              <div>
+                <label
+                  htmlFor="auth-email"
+                  className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Email
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-muted)] focus:outline-none"
+                />
+              </div>
 
               <div>
                 <label
@@ -278,14 +294,17 @@ export function AuthModal() {
               </div>
 
               {error && (
-                <p className="rounded-md border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2 text-xs text-[var(--accent)]" role="alert">
+                <p
+                  className="rounded-md border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2 text-xs leading-relaxed text-[var(--accent)]"
+                  role="alert"
+                >
                   {error}
                 </p>
               )}
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleLoading}
                 className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-[var(--ink)] px-4 text-sm font-medium text-[var(--canvas)] transition-opacity hover:opacity-88 disabled:opacity-50 cursor-pointer"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -293,7 +312,7 @@ export function AuthModal() {
               </button>
 
               <p className="text-center text-xs text-[var(--ink-muted)]">
-                Keep your watchlist and ratings organized in one place.
+                Google and email accounts share one profile matched by email address.
               </p>
             </form>
           </motion.div>

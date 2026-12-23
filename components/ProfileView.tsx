@@ -13,7 +13,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { updateDemoUserDisplayName } from "@/lib/auth";
+import { updateLocalSessionDisplayName } from "@/lib/auth";
+import { authFetch, updateFirebaseDisplayName } from "../src/lib/firebase.ts";
 import {
   addUserReview,
   clearCurrentUserDemoData,
@@ -33,7 +34,7 @@ type ProfileTab = "account" | "watchlist" | "reviews";
 type WatchlistFilter = "all" | "to_watch" | "watched";
 
 export function ProfileView() {
-  const { session, openAuth, logOut, refreshAuth, showToast } = useAppContext();
+  const { session, openAuth, logOut, refreshAuth, applyServerUser, showToast } = useAppContext();
 
   const [tab, setTab] = useState<ProfileTab>("watchlist");
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
@@ -44,6 +45,12 @@ export function ProfileView() {
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [nameFeedback, setNameFeedback] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+
+  // Password management
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordFeedback, setPasswordFeedback] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   // New review form
   const [newMovieTitle, setNewMovieTitle] = useState("");
@@ -132,21 +139,97 @@ export function ProfileView() {
     .slice(0, 2)
     .toUpperCase();
 
-  const handleSaveDisplayName = (e: React.FormEvent) => {
+  const handleSaveDisplayName = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = updateDemoUserDisplayName(displayNameDraft);
-    if (!res.ok) {
-      setNameFeedback(res.error);
+    try {
+      const res = await authFetch("/api/auth/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ displayName: displayNameDraft }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: {
+          id: number;
+          uid: string;
+          email: string;
+          displayName: string;
+          username: string;
+          hasPassword: boolean;
+          hasGoogle: boolean;
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.user) {
+        throw new Error(data.error || "Could not update display name.");
+      }
+      await updateFirebaseDisplayName(data.user.displayName).catch(() => {});
+      applyServerUser(data.user);
+      const localRes = updateLocalSessionDisplayName(data.user.displayName);
+      refreshAuth();
+      setNameFeedback("Display name updated.");
+      showToast({
+        kind: "info",
+        title: "Profile updated",
+        description: `Display name set to ${localRes.ok ? localRes.session.displayName : data.user.displayName}`,
+      });
+      window.setTimeout(() => setNameFeedback(null), 2500);
+    } catch (err) {
+      setNameFeedback(
+        err instanceof Error ? err.message : "Could not update display name.",
+      );
+    }
+  };
+
+  const handleSavePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordFeedback(null);
+    if (newPassword.length < 6) {
+      setPasswordFeedback("Password must be at least 6 characters.");
       return;
     }
-    refreshAuth();
-    setNameFeedback("Display name updated.");
-    showToast({
-      kind: "info",
-      title: "Profile updated",
-      description: `Display name set to ${res.session.displayName}`,
-    });
-    window.setTimeout(() => setNameFeedback(null), 2500);
+    setSavingPassword(true);
+    try {
+      const res = await authFetch("/api/auth/set-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: session.hasPassword ? currentPassword : "",
+          newPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: {
+          id: number;
+          uid: string;
+          email: string;
+          displayName: string;
+          username: string;
+          hasPassword: boolean;
+          hasGoogle: boolean;
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.user) {
+        throw new Error(data.error || "Could not update password.");
+      }
+      applyServerUser(data.user);
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordFeedback(
+        session.hasPassword
+          ? "Password updated."
+          : "Password added. You can now sign in with Google or email & password.",
+      );
+      showToast({
+        kind: "info",
+        title: session.hasPassword ? "Password updated" : "Password added",
+        description: `Both sign-in methods now unlock ${data.user.email}.`,
+      });
+    } catch (err) {
+      setPasswordFeedback(
+        err instanceof Error ? err.message : "Could not update password.",
+      );
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const handleExport = () => {
@@ -804,6 +887,72 @@ export function ProfileView() {
                     )}
                   </div>
                 </form>
+
+                <div className="border-t border-[var(--hairline)] pt-5 space-y-4">
+                  <div className="space-y-1">
+                    <h3 className="font-display text-base font-semibold text-[var(--ink)]">
+                      Sign-in methods &amp; password
+                    </h3>
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {session.hasGoogle ? "Google connected" : "Google not connected"}
+                      {" · "}
+                      {session.hasPassword ? "Password set" : "No password set yet"}
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleSavePassword} className="space-y-3">
+                    {session.hasPassword && (
+                      <div>
+                        <label
+                          htmlFor="profile-current-password"
+                          className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
+                        >
+                          Current password
+                        </label>
+                        <input
+                          id="profile-current-password"
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] focus:border-[var(--ink-muted)] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label
+                        htmlFor="profile-new-password"
+                        className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]"
+                      >
+                        {session.hasPassword ? "New password" : "Add a password for email login"}
+                      </label>
+                      <input
+                        id="profile-new-password"
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="h-10 w-full rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-muted)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="submit"
+                        disabled={savingPassword}
+                        className="inline-flex h-10 cursor-pointer items-center rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] disabled:opacity-50"
+                      >
+                        {session.hasPassword ? "Update password" : "Set password"}
+                      </button>
+                      {passwordFeedback && (
+                        <span className="text-xs text-[var(--accent)]">{passwordFeedback}</span>
+                      )}
+                    </div>
+                  </form>
+                </div>
               </div>
 
               <div className="space-y-5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-6 lg:col-span-5">

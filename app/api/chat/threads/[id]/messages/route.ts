@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
   appendMessagesAndTouchThread,
-  getOrCreateUser,
-  getThreadWithMessagesForUid,
-  updateThreadForUid,
+  getThreadWithMessagesForUserId,
+  updateThreadForUserId,
 } from '../../../../../../src/db/chat.ts';
-import { verifyBearerRequest } from '../../../../../../src/lib/auth-server.ts';
+import { verifyAuthRequest } from '../../../../../../src/lib/auth-server.ts';
 import {
   DEFAULT_CHAT_MODEL,
   MAX_MESSAGE_LENGTH,
@@ -29,8 +28,8 @@ type RouteContext = {
 };
 
 export async function POST(req: Request, context: RouteContext) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
@@ -63,15 +62,13 @@ export async function POST(req: Request, context: RouteContext) {
   }
 
   try {
-    const dbUser = await getOrCreateUser(decoded.uid, decoded.email ?? '', decoded.name ?? null);
-    const loaded = await getThreadWithMessagesForUid(decoded.uid, threadId);
+    const loaded = await getThreadWithMessagesForUserId(authCtx.user.id, threadId);
     if (!loaded) {
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
     }
 
     let { thread, messages } = loaded;
 
-    // Apply optional model / role overrides sent with the turn and persist them on the thread.
     const nextModel = isValidChatModel(body.model)
       ? body.model
       : isValidChatModel(thread.model)
@@ -102,7 +99,7 @@ export async function POST(req: Request, context: RouteContext) {
     }
 
     if (Object.keys(patch).length > 0) {
-      const updated = await updateThreadForUid(decoded.uid, thread.id, patch);
+      const updated = await updateThreadForUserId(authCtx.user.id, thread.id, patch);
       if (updated) {
         thread = updated;
       }
@@ -134,7 +131,7 @@ export async function POST(req: Request, context: RouteContext) {
         ? deriveThreadTitle(rawMessage)
         : undefined;
 
-    const saved = await appendMessagesAndTouchThread(dbUser.id, thread.id, {
+    const saved = await appendMessagesAndTouchThread(authCtx.user.id, thread.id, {
       userContent: rawMessage,
       assistantContent: assistantReply,
       modelUsed: nextModel,

@@ -1,0 +1,446 @@
+import type { Movie, MovieDetail, MovieReview } from "./types";
+
+export const CURATED_GENRES = [
+  "All",
+  "Drama",
+  "Mystery",
+  "Thriller",
+  "Neo-Noir",
+  "Sci-Fi",
+  "Action",
+  "Adventure",
+  "Animation",
+  "Comedy",
+  "Crime",
+  "Documentary",
+  "Family",
+  "Fantasy",
+  "History",
+  "Horror",
+  "Music",
+  "Romance",
+  "War",
+  "Western",
+  "Architecture",
+];
+
+const CURATED_DETAILS: MovieDetail[] = [
+  {
+    id: "glass-cantilever",
+    title: "Glass Cantilever",
+    tagline: "When the fog lifts, the house remembers everyone who stayed.",
+    overview:
+      "Over a single stormbound weekend inside a concrete alpine pavilion, an acoustic architect and a reluctant film restorer confront decades of unspoken correspondence left inside a retired director's private archive.",
+    releaseDate: "2025-11-14",
+    year: "2025",
+    rating: 8.7,
+    voteCount: 4180,
+    runtime: 138,
+    genres: ["Drama", "Mystery", "Architecture"],
+    director: "Henrik Lindholm",
+    country: "Switzerland / Norway",
+    language: "English / German",
+    posterUrl: "/images/hero-cinema.jpg",
+    backdropUrl: "/images/hero-cinema.jpg",
+    accentTone: "#2D3B4C",
+    aspectRatio: "2.39:1",
+    categories: ["trending", "top_rated", "now_playing"],
+    source: "curated",
+    budget: 14500000,
+    revenue: 52800000,
+    status: "Released",
+    cast: [
+      { id: 1, name: "Maren Solberg", character: "Ingrid Halvorsen", profileUrl: null },
+      { id: 2, name: "Tomasz Kowalski", character: "David Richter", profileUrl: null },
+      { id: 3, name: "Claire Beaumont", character: "Helene Vogel", profileUrl: null },
+      { id: 4, name: "Kenji Takahashi", character: "Haruto Sato", profileUrl: null },
+    ],
+    crew: [
+      { id: 10, name: "Henrik Lindholm", job: "Director", department: "Directing" },
+      { id: 11, name: "Astrid Nyman", job: "Director of Photography", department: "Camera" },
+      { id: 12, name: "Lukas Weber", job: "Original Score", department: "Sound" },
+      { id: 13, name: "Nadia Benali", job: "Production Design", department: "Art" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-gc-1",
+        movieId: "glass-cantilever",
+        movieTitle: "Glass Cantilever",
+        author: "Elena Rostova",
+        rating: 9,
+        title: "Precision framing meets genuine human warmth",
+        content:
+          "Every wide composition feels engineered like the pavilion itself, yet Lindholm never lets geometry swallow the performances. The dusk rain sequence holds silence better than almost anything released this year.",
+        createdAt: "2025-12-02T18:20:00.000Z",
+        source: "tmdb",
+      },
+      {
+        id: "rev-gc-2",
+        movieId: "glass-cantilever",
+        movieTitle: "Glass Cantilever",
+        author: "Marcus Holloway",
+        rating: 8,
+        title: "A quiet chamber drama that lingers for days",
+        content:
+          "Subtle tungsten lighting against cool alpine slate gives Glass Cantilever an unforgettable visual signature. The sound design alone rewards a theatrical screening.",
+        createdAt: "2025-12-11T09:15:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "solstice-drift",
+    title: "Solstice Drift",
+    tagline: "The sea keeps its own calendar.",
+    overview:
+      "A retired hydrographer returns to a windswept basalt headland in the Faroe Islands to decommission the last manual lighthouse beacon—only to discover logbook entries that chart tides nobody else recorded.",
+    releaseDate: "2025-09-22",
+    year: "2025",
+    rating: 8.4,
+    voteCount: 3290,
+    runtime: 124,
+    genres: ["Drama", "Mystery"],
+    director: "Freja Madsen",
+    country: "Denmark / Iceland",
+    language: "Danish / English",
+    posterUrl: "/images/solstice-drift.jpg",
+    backdropUrl: "/images/solstice-drift.jpg",
+    accentTone: "#3A4954",
+    aspectRatio: "1.85:1",
+    categories: ["trending", "top_rated"],
+    source: "curated",
+    budget: 8200000,
+    revenue: 29400000,
+    status: "Released",
+    cast: [
+      { id: 21, name: "Soren Bak", character: "Mikkel Holm", profileUrl: null },
+      { id: 22, name: "Sigridur Jonsdottir", character: "Klara", profileUrl: null },
+      { id: 23, name: "Liam Gallagher-Reid", character: "Ewan Mercer", profileUrl: null },
+    ],
+    crew: [
+      { id: 31, name: "Freja Madsen", job: "Director", department: "Directing" },
+      { id: 32, name: "Jonas Eklund", job: "Director of Photography", department: "Camera" },
+      { id: 33, name: "Aino Korhonen", job: "Editor", department: "Editing" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-sd-1",
+        movieId: "solstice-drift",
+        movieTitle: "Solstice Drift",
+        author: "Daniel Cho",
+        rating: 9,
+        title: "Pure atmospheric patience",
+        content:
+          "Jonas Eklund captures overcast coastal light with astonishing delicacy. You can practically feel salt mist on the lens during the final ten-minute walk along the ridge.",
+        createdAt: "2025-10-19T14:40:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "velvet-meridian",
+    title: "Velvet Meridian",
+    tagline: "Afternoon light lies about what happened at midnight.",
+    overview:
+      "Inside a sun-drenched Lisbon hotel awaiting demolition, a jazz record archivist traces a vanished pianist through three conflicting room ledgers and a single unlabelled acetate disc.",
+    releaseDate: "2025-05-08",
+    year: "2025",
+    rating: 8.6,
+    voteCount: 5120,
+    runtime: 146,
+    genres: ["Neo-Noir", "Mystery", "Thriller"],
+    director: "Sofia Ferreira",
+    country: "Portugal / France",
+    language: "Portuguese / French",
+    posterUrl: "/images/velvet-meridian.jpg",
+    backdropUrl: "/images/velvet-meridian.jpg",
+    accentTone: "#5A3921",
+    aspectRatio: "2.39:1",
+    categories: ["trending", "top_rated", "now_playing"],
+    source: "curated",
+    budget: 11000000,
+    revenue: 47200000,
+    status: "Released",
+    cast: [
+      { id: 41, name: "Ines Monteiro", character: "Beatriz Costa", profileUrl: null },
+      { id: 42, name: "Raphael Laurent", character: "Julien Moreau", profileUrl: null },
+      { id: 43, name: "Diogo Almeida", character: "Artur Neves", profileUrl: null },
+    ],
+    crew: [
+      { id: 51, name: "Sofia Ferreira", job: "Director", department: "Directing" },
+      { id: 52, name: "Camille Durand", job: "Director of Photography", department: "Camera" },
+      { id: 53, name: "Paulo Mendes", job: "Composer", department: "Sound" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-vm-1",
+        movieId: "velvet-meridian",
+        movieTitle: "Velvet Meridian",
+        author: "Priya Nair",
+        rating: 9,
+        title: "Sunlit noir at its sharpest",
+        content:
+          "Instead of wet neon alleys, Sofia Ferreira gives us louvered shadows slicing across dark terrazzo. Easily the most stylish mystery of the decade so far.",
+        createdAt: "2025-06-14T21:10:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "glass-horizon",
+    title: "Glass Horizon",
+    tagline: "We built domes to measure distance, not silence.",
+    overview:
+      "At an isolated high-altitude observatory in the Atacama desert, two astronomers racing to calibrate a next-generation optical array receive an anomalous reflection that divides their team over what constitutes discovery.",
+    releaseDate: "2026-02-20",
+    year: "2026",
+    rating: 8.9,
+    voteCount: 2840,
+    runtime: 152,
+    genres: ["Sci-Fi", "Drama"],
+    director: "Mateo Valdivia",
+    country: "Chile / United States",
+    language: "English / Spanish",
+    posterUrl: "/images/glass-horizon.jpg",
+    backdropUrl: "/images/glass-horizon.jpg",
+    accentTone: "#4C3649",
+    aspectRatio: "2.20:1",
+    categories: ["trending", "top_rated", "upcoming"],
+    source: "curated",
+    budget: 38000000,
+    revenue: 112000000,
+    status: "In Release",
+    cast: [
+      { id: 61, name: "Camila Ortiz", character: "Dr. Lucia Reyes", profileUrl: null },
+      { id: 62, name: "Arthur Pendelton", character: "Martin Vance", profileUrl: null },
+      { id: 63, name: "Hannah Okafor", character: "Ngozi Adeyemi", profileUrl: null },
+    ],
+    crew: [
+      { id: 71, name: "Mateo Valdivia", job: "Director", department: "Directing" },
+      { id: 72, name: "Elias Berg", job: "Director of Photography", department: "Camera" },
+      { id: 73, name: "Mei-Ling Zhou", job: "Sound Design", department: "Sound" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-gh-1",
+        movieId: "glass-horizon",
+        movieTitle: "Glass Horizon",
+        author: "Samuel Ortiz",
+        rating: 10,
+        title: "70mm sci-fi that trusts its audience",
+        content:
+          "That vermilion dusk opening shot over the dunes should be hung in a museum. Thoughtful, restrained, and deeply moving without ever reaching for spectacle.",
+        createdAt: "2026-03-01T11:30:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "paper-harbor",
+    title: "Paper Harbor",
+    tagline: "Every quiet street keeps a lantern for someone arriving late.",
+    overview:
+      "During one rainy autumn in Kyoto, a bookbinder preparing to close her grandfather's workshop receives a sequence of unsigned parcels containing water-damaged travel notebooks from 1968.",
+    releaseDate: "2025-07-11",
+    year: "2025",
+    rating: 8.5,
+    voteCount: 3910,
+    runtime: 118,
+    genres: ["Drama", "Documentary"],
+    director: "Aoi Watanabe",
+    country: "Japan",
+    language: "Japanese",
+    posterUrl: "/images/paper-harbor.jpg",
+    backdropUrl: "/images/paper-harbor.jpg",
+    accentTone: "#2D3840",
+    aspectRatio: "1.66:1",
+    categories: ["top_rated", "now_playing"],
+    source: "curated",
+    budget: 5400000,
+    revenue: 24900000,
+    status: "Released",
+    cast: [
+      { id: 81, name: "Yui Nakamura", character: "Sora Fujimoto", profileUrl: null },
+      { id: 82, name: "Daichi Morita", character: "Renji Kato", profileUrl: null },
+      { id: 83, name: "Fumiko Sato", character: "Grandmother Hana", profileUrl: null },
+    ],
+    crew: [
+      { id: 91, name: "Aoi Watanabe", job: "Director", department: "Directing" },
+      { id: 92, name: "Takumi Hayakawa", job: "Director of Photography", department: "Camera" },
+      { id: 93, name: "Sora Taniguchi", job: "Composer", department: "Sound" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-ph-1",
+        movieId: "paper-harbor",
+        movieTitle: "Paper Harbor",
+        author: "Claire Bennett",
+        rating: 9,
+        title: "Like stepping out of a downpour into cedar stillness",
+        content:
+          "Tactile cinematography and unhurried storytelling. Every raindrop and lantern reflection feels deliberately composed yet utterly effortless.",
+        createdAt: "2025-08-03T16:45:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "copper-echo",
+    title: "Copper Echo",
+    tagline: "Light remembers every frame it passes through.",
+    overview:
+      "An intimate documentary portrait of the last generation of mechanical 70mm projectionists across Vienna, Bologna, and Kyoto keeping analog cinema alive in an era of instant streams.",
+    releaseDate: "2025-03-28",
+    year: "2025",
+    rating: 8.3,
+    voteCount: 1940,
+    runtime: 102,
+    genres: ["Documentary", "Architecture"],
+    director: "Lukas Steiner",
+    country: "Austria / Italy",
+    language: "German / Italian / Japanese",
+    posterUrl: "/images/copper-echo.jpg",
+    backdropUrl: "/images/copper-echo.jpg",
+    accentTone: "#423428",
+    aspectRatio: "2.39:1",
+    categories: ["trending", "now_playing"],
+    source: "curated",
+    budget: 2100000,
+    revenue: 8600000,
+    status: "Released",
+    cast: [
+      { id: 101, name: "Karl Brenner", character: "Himself — Chief Projectionist, Vienna", profileUrl: null },
+      { id: 102, name: "Giulia Ferri", character: "Herself — Archivist, Bologna", profileUrl: null },
+    ],
+    crew: [
+      { id: 111, name: "Lukas Steiner", job: "Director", department: "Directing" },
+      { id: 112, name: "Martin Gruber", job: "Cinematography", department: "Camera" },
+    ],
+    videos: [],
+    reviews: [
+      {
+        id: "rev-ce-1",
+        movieId: "copper-echo",
+        movieTitle: "Copper Echo",
+        author: "Omar Haddad",
+        rating: 8,
+        title: "A love letter to brass gears and beam dust",
+        content:
+          "You can practically hear the rhythmic clatter of the carbon-arc shutter. Required viewing for anyone who still treats cinema as a physical ritual.",
+        createdAt: "2025-04-22T20:05:00.000Z",
+        source: "tmdb",
+      },
+    ],
+    similar: [],
+  },
+  {
+    id: "north-of-stillwater",
+    title: "North of Stillwater",
+    tagline: "Three winters, one unfinished ferry crossing.",
+    overview:
+      "When a regional rail line is rerouted away from a timber valley, two brothers running the final tugboat ferry disagree on whether to dismantle the vessel or sail it north to salvage.",
+    releaseDate: "2026-06-12",
+    year: "2026",
+    rating: 7.9,
+    voteCount: 980,
+    runtime: 114,
+    genres: ["Drama"],
+    director: "Nora Albers",
+    country: "Canada",
+    language: "English",
+    posterUrl: null,
+    backdropUrl: null,
+    accentTone: "#2E3538",
+    aspectRatio: "1.85:1",
+    categories: ["upcoming"],
+    source: "curated",
+    budget: 6800000,
+    revenue: 0,
+    status: "Post Production",
+    cast: [
+      { id: 121, name: "Caleb Harper", character: "Owen", profileUrl: null },
+      { id: 122, name: "Owen MacLeod", character: "Thomas", profileUrl: null },
+    ],
+    crew: [{ id: 131, name: "Nora Albers", job: "Director", department: "Directing" }],
+    videos: [],
+    reviews: [],
+    similar: [],
+  },
+  {
+    id: "aperture-zero",
+    title: "Aperture Zero",
+    tagline: "Every shutter click erases the moment before it.",
+    overview:
+      "A forensic architectural photographer hired to document condemned brutalist housing estates begins noticing identical unscheduled figures standing inside frames shot miles apart.",
+    releaseDate: "2026-09-04",
+    year: "2026",
+    rating: 8.1,
+    voteCount: 1560,
+    runtime: 129,
+    genres: ["Thriller", "Neo-Noir", "Architecture"],
+    director: "Viktor Novak",
+    country: "Czechia / UK",
+    language: "English / Czech",
+    posterUrl: null,
+    backdropUrl: null,
+    accentTone: "#3B2828",
+    aspectRatio: "2.39:1",
+    categories: ["upcoming", "trending"],
+    source: "curated",
+    budget: 12500000,
+    revenue: 0,
+    status: "Coming Soon",
+    cast: [
+      { id: 141, name: "Eleanor Shaw", character: "Clara Vance", profileUrl: null },
+      { id: 142, name: "Jan Dvorak", character: "Tomas Kral", profileUrl: null },
+    ],
+    crew: [{ id: 151, name: "Viktor Novak", job: "Director", department: "Directing" }],
+    videos: [],
+    reviews: [],
+    similar: [],
+  },
+];
+
+function toSummary(detail: MovieDetail): Movie {
+  const { budget, revenue, status, cast, crew, videos, reviews, similar, ...movie } = detail;
+  void budget;
+  void revenue;
+  void status;
+  void videos;
+  void reviews;
+  void similar;
+  return {
+    ...movie,
+    castNames: cast.map((member) => member.name),
+    crewNames: crew.map((member) => member.name),
+  };
+}
+
+export function getCuratedList(): Movie[] {
+  return CURATED_DETAILS.map(toSummary);
+}
+
+export function getCuratedDetail(id: string): MovieDetail | null {
+  const found = CURATED_DETAILS.find((item) => item.id === id);
+  if (!found) return null;
+  const similar = CURATED_DETAILS.filter((item) => item.id !== id)
+    .slice(0, 4)
+    .map(toSummary);
+  return { ...found, similar };
+}
+
+export function getCuratedReviews(): MovieReview[] {
+  return CURATED_DETAILS.flatMap((item) => item.reviews).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}

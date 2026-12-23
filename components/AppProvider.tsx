@@ -10,17 +10,41 @@ import React, {
   useState,
 } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
-import { getCurrentSession, logOutDemoUser, type AuthSession } from "@/lib/auth";
+import {
+  AuthApiError,
+  getCurrentSession,
+  logOutDemoUser,
+  normalizeEmail,
+  setActiveSession,
+  type AuthSession,
+} from "@/lib/auth";
 import {
   addToWatchlist,
   getStoredTheme,
+  migrateLegacyEmailAccount,
   setStoredTheme,
   toggleWatchlist,
 } from "@/lib/storage";
 import type { Movie } from "@/lib/types";
-import { auth, firebaseLogOut, signInWithGoogle } from "../src/lib/firebase.ts";
+import {
+  auth,
+  authFetch,
+  firebaseLogOut,
+  setMemorySessionToken,
+  signInWithGoogle,
+} from "../src/lib/firebase.ts";
 
 type Theme = "light" | "dark";
+
+interface ApiPublicUser {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string;
+  username: string;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+}
 
 export interface WatchlistToastData {
   id: number;
@@ -43,7 +67,14 @@ interface ThemeContextValue {
   session: AuthSession | null;
   firebaseUser: FirebaseUser | null;
   firebaseAuthReady: boolean;
-  signInGoogle: () => Promise<FirebaseUser>;
+  signInGoogle: () => Promise<AuthSession>;
+  signInEmail: (input: { email: string; password: string }) => Promise<AuthSession>;
+  signUpEmail: (input: {
+    displayName: string;
+    email: string;
+    password: string;
+  }) => Promise<AuthSession>;
+  applyServerUser: (user: ApiPublicUser, sessionToken?: string | null) => AuthSession;
   openAuth: (mode?: "login" | "signup") => void;
   closeAuth: () => void;
   isAuthOpen: boolean;
@@ -66,6 +97,27 @@ const TOAST_AUTO_DISMISS_MS = 4800;
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function toAuthSession(user: ApiPublicUser): AuthSession {
+  const email = normalizeEmail(user.email);
+  return {
+    id: user.uid,
+    username: user.username || (email ? email.split("@")[0] : "member"),
+    displayName: user.displayName || user.username || "Member",
+    email,
+    hasPassword: user.hasPassword,
+    hasGoogle: user.hasGoogle,
+    provider: "unified",
+  };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("dark");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -73,6 +125,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  const sessionRef = useRef<AuthSession | null>(null);
+  const syncingGoogleUidRef = useRef<string | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [pendingWatchlistMovie, setPendingWatchlistMovie] = useState<Movie | null>(null);
@@ -128,21 +182,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearToastTimer();
   }, [clearToastTimer]);
 
-  const toFirebaseSession = useCallback((user: FirebaseUser): AuthSession => {
-    const email = user.email ?? "";
-    const fallbackName = email ? email.split("@")[0] : "Member";
-    const displayName = user.displayName || fallbackName;
-    return {
-      id: user.uid,
-      username: fallbackName,
-      displayName,
-      email,
-    };
-  }, []);
+  const applyServerUser = useCallback(
+    (user: ApiPublicUser, sessionToken?: string | null): AuthSession => {
+      if (sessionToken !== undefined) {
+        setMemorySessionToken(sessionToken);
+      }
+      const nextSession = toAuthSession(user);
+      setActiveSession(nextSession);
+      if (nextSession.email) {
+        migrateLegacyEmailAccount(nextSession.id, nextSession.email);
+      }
+      sessionRef.current = nextSession;
+      setSession(nextSession);
+      return nextSession;
+    },
+    [],
+  );
+
+  const syncGoogleTokenWithServer = useCallback(
+    async (user: FirebaseUser): Promise<{ session: AuthSession; linkedExisting: boolean }> => {
+      const idToken = await user.getIdToken();
+      const res = await fetch("/api/auth/google-sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "X-Requested-With": "samsmovie",
+        },
+        credentials: "include",
+      });
+      const data = await parseJsonSafe<{
+        user?: ApiPublicUser;
+        sessionToken?: string;
+        linkedExisting?: boolean;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !data?.user) {
+        throw new AuthApiError(
+          data?.error || "Could not complete Google sign-in.",
+          "GOOGLE_SYNC_FAILED",
+          res.status || 500,
+        );
+      }
+
+      const nextSession = applyServerUser(data.user, data.sessionToken ?? null);
+      return { session: nextSession, linkedExisting: Boolean(data.linkedExisting) };
+    },
+    [applyServerUser],
+  );
 
   const refreshAuth = useCallback(() => {
-    const fbUser = firebaseUserRef.current;
-    const next = fbUser ? toFirebaseSession(fbUser) : getCurrentSession();
+    const next = getCurrentSession();
+    sessionRef.current = next;
     setSession((prev) => {
       if (!prev && !next) return prev;
       if (
@@ -151,13 +242,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         prev.id === next.id &&
         prev.username === next.username &&
         prev.displayName === next.displayName &&
-        prev.email === next.email
+        prev.email === next.email &&
+        prev.hasPassword === next.hasPassword &&
+        prev.hasGoogle === next.hasGoogle
       ) {
         return prev;
       }
       return next;
     });
-  }, [toFirebaseSession]);
+  }, []);
 
   useEffect(() => {
     const initial = getStoredTheme();
@@ -167,14 +260,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth]);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    let active = true;
+    let firebaseResolved = false;
+    let serverResolved = false;
+
+    const markReady = () => {
+      if (active && firebaseResolved && serverResolved) {
+        setFirebaseAuthReady(true);
+      }
+    };
+
+    // 1. Restore any existing unified email/password or Google cookie session.
+    fetch("/api/auth/me", { credentials: "include" })
+      .then((res) => parseJsonSafe<{ user?: ApiPublicUser | null }>(res))
+      .then((data) => {
+        if (!active) return;
+        if (data?.user && !sessionRef.current) {
+          applyServerUser(data.user);
+        }
+      })
+      .catch(() => {
+        // Ignore network errors during initial passive check
+      })
+      .finally(() => {
+        serverResolved = true;
+        markReady();
+      });
+
+    // 2. Sync active Firebase Google user into the same unified Cloud SQL account row.
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       firebaseUserRef.current = user;
       setFirebaseUser(user);
-      setFirebaseAuthReady(true);
-      refreshAuth();
+
+      if (user) {
+        if (syncingGoogleUidRef.current !== user.uid) {
+          syncingGoogleUidRef.current = user.uid;
+          try {
+            const { linkedExisting } = await syncGoogleTokenWithServer(user);
+            if (active && linkedExisting) {
+              showToast({
+                kind: "info",
+                title: "Account linked",
+                description: "Google sign-in is now linked to your existing email account.",
+              });
+            }
+          } catch (err) {
+            console.error("Google account sync failed:", err);
+          } finally {
+            syncingGoogleUidRef.current = null;
+          }
+        }
+      }
+      firebaseResolved = true;
+      markReady();
     });
-    return () => unsubscribe();
-  }, [refreshAuth]);
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [applyServerUser, showToast, syncGoogleTokenWithServer]);
 
   useEffect(() => {
     const onAuth = () => refreshAuth();
@@ -229,7 +375,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closeAuth = useCallback(() => {
     setIsAuthOpen(false);
-    // Clear pending item when the user manually closes the modal without signing in
     pendingMovieRef.current = null;
     setPendingWatchlistMovie(null);
   }, []);
@@ -251,7 +396,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const requestToggleWatchlist = useCallback(
     (movie: Movie): boolean => {
-      const current = firebaseUserRef.current ?? getCurrentSession();
+      const current = sessionRef.current ?? getCurrentSession();
       if (!current) {
         pendingMovieRef.current = movie;
         setPendingWatchlistMovie(movie);
@@ -286,17 +431,111 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showAddedToast(pending, added ? "Added to Watchlist" : "Already in Watchlist");
   }, [showAddedToast]);
 
-  const signInGoogle = useCallback(async (): Promise<FirebaseUser> => {
+  const signInGoogle = useCallback(async (): Promise<AuthSession> => {
     const credential = await signInWithGoogle();
     firebaseUserRef.current = credential.user;
     setFirebaseUser(credential.user);
-    setFirebaseAuthReady(true);
-    refreshAuth();
-    return credential.user;
-  }, [refreshAuth]);
+    syncingGoogleUidRef.current = credential.user.uid;
+    try {
+      const { session: synced, linkedExisting } = await syncGoogleTokenWithServer(credential.user);
+      setFirebaseAuthReady(true);
+      if (linkedExisting) {
+        showToast({
+          kind: "info",
+          title: "Account linked",
+          description: "Google sign-in is now linked to your existing email account.",
+        });
+      }
+      return synced;
+    } finally {
+      syncingGoogleUidRef.current = null;
+    }
+  }, [showToast, syncGoogleTokenWithServer]);
+
+  const signInEmail = useCallback(
+    async (input: { email: string; password: string }): Promise<AuthSession> => {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "samsmovie",
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          email: normalizeEmail(input.email),
+          password: input.password,
+        }),
+      });
+      const data = await parseJsonSafe<{
+        user?: ApiPublicUser;
+        sessionToken?: string;
+        code?: string;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !data?.user) {
+        throw new AuthApiError(
+          data?.error || "Incorrect email or password.",
+          data?.code || "INVALID_CREDENTIALS",
+          res.status || 401,
+        );
+      }
+
+      const nextSession = applyServerUser(data.user, data.sessionToken ?? null);
+      setFirebaseAuthReady(true);
+      return nextSession;
+    },
+    [applyServerUser],
+  );
+
+  const signUpEmail = useCallback(
+    async (input: {
+      displayName: string;
+      email: string;
+      password: string;
+    }): Promise<AuthSession> => {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "samsmovie",
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          displayName: input.displayName.trim(),
+          email: normalizeEmail(input.email),
+          password: input.password,
+        }),
+      });
+      const data = await parseJsonSafe<{
+        user?: ApiPublicUser;
+        sessionToken?: string;
+        code?: string;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !data?.user) {
+        throw new AuthApiError(
+          data?.error || "Could not create your account.",
+          data?.code || "SIGNUP_FAILED",
+          res.status || 400,
+        );
+      }
+
+      const nextSession = applyServerUser(data.user, data.sessionToken ?? null);
+      setFirebaseAuthReady(true);
+      return nextSession;
+    },
+    [applyServerUser],
+  );
 
   const logOut = useCallback(() => {
+    authFetch("/api/auth/logout", { method: "POST" }).catch(() => {
+      // Ignore logout network error
+    });
+    setMemorySessionToken(null);
     logOutDemoUser();
+    sessionRef.current = null;
     if (firebaseUserRef.current) {
       firebaseLogOut().catch((err) => {
         console.error("Sign out error:", err);
@@ -324,6 +563,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       firebaseUser,
       firebaseAuthReady,
       signInGoogle,
+      signInEmail,
+      signUpEmail,
+      applyServerUser,
       openAuth,
       closeAuth,
       isAuthOpen,
@@ -352,6 +594,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       firebaseUser,
       firebaseAuthReady,
       signInGoogle,
+      signInEmail,
+      signUpEmail,
+      applyServerUser,
       openAuth,
       closeAuth,
       isAuthOpen,

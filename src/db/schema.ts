@@ -1,13 +1,36 @@
 import { relations } from 'drizzle-orm';
-import { index, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { index, integer, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  email: text('email').notNull(),
-  displayName: text('display_name'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: serial('id').primaryKey(),
+    uid: text('uid').notNull().unique(),
+    email: text('email').notNull(),
+    displayName: text('display_name'),
+    passwordHash: text('password_hash'),
+    googleUid: text('google_uid'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('users_email_unique_idx').on(table.email),
+    uniqueIndex('users_google_uid_unique_idx').on(table.googleUid),
+  ],
+);
+
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('auth_sessions_user_id_idx').on(table.userId)],
+);
 
 export const chatThreads = pgTable(
   'chat_threads',
@@ -43,6 +66,14 @@ export const chatMessages = pgTable(
 
 export const usersRelations = relations(users, ({ many }) => ({
   threads: many(chatThreads),
+  sessions: many(authSessions),
+}));
+
+export const authSessionsRelations = relations(authSessions, ({ one }) => ({
+  user: one(users, {
+    fields: [authSessions.userId],
+    references: [users.id],
+  }),
 }));
 
 export const chatThreadsRelations = relations(chatThreads, ({ one, many }) => ({
@@ -61,5 +92,6 @@ export const chatMessagesRelations = relations(chatMessages, ({ one }) => ({
 }));
 
 export type DbUser = typeof users.$inferSelect;
+export type DbAuthSession = typeof authSessions.$inferSelect;
 export type DbChatThread = typeof chatThreads.$inferSelect;
 export type DbChatMessage = typeof chatMessages.$inferSelect;

@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
-  deleteThreadForUid,
-  getThreadWithMessagesForUid,
-  updateThreadForUid,
+  deleteThreadForUserId,
+  getThreadWithMessagesForUserId,
+  updateThreadForUserId,
 } from '../../../../../src/db/chat.ts';
-import { verifyBearerRequest } from '../../../../../src/lib/auth-server.ts';
+import { verifyAuthRequest } from '../../../../../src/lib/auth-server.ts';
 import {
   MAX_SYSTEM_INSTRUCTION_LENGTH,
   MAX_TITLE_LENGTH,
@@ -22,8 +22,8 @@ type RouteContext = {
 };
 
 export async function GET(req: Request, context: RouteContext) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
@@ -34,7 +34,7 @@ export async function GET(req: Request, context: RouteContext) {
   }
 
   try {
-    const result = await getThreadWithMessagesForUid(decoded.uid, threadId);
+    const result = await getThreadWithMessagesForUserId(authCtx.user.id, threadId);
     if (!result) {
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
     }
@@ -47,8 +47,8 @@ export async function GET(req: Request, context: RouteContext) {
 }
 
 export async function PATCH(req: Request, context: RouteContext) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
@@ -114,7 +114,7 @@ export async function PATCH(req: Request, context: RouteContext) {
   }
 
   try {
-    const updated = await updateThreadForUid(decoded.uid, threadId, patch);
+    const updated = await updateThreadForUserId(authCtx.user.id, threadId, patch);
     if (!updated) {
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
     }
@@ -127,8 +127,8 @@ export async function PATCH(req: Request, context: RouteContext) {
 }
 
 export async function DELETE(req: Request, context: RouteContext) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
@@ -139,7 +139,7 @@ export async function DELETE(req: Request, context: RouteContext) {
   }
 
   try {
-    const deleted = await deleteThreadForUid(decoded.uid, threadId);
+    const deleted = await deleteThreadForUserId(authCtx.user.id, threadId);
     if (!deleted) {
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
     }

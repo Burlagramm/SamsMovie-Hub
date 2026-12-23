@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
   createThreadForUser,
-  getOrCreateUser,
-  listThreadsForUid,
+  listThreadsForUserId,
 } from '../../../../src/db/chat.ts';
-import { verifyBearerRequest } from '../../../../src/lib/auth-server.ts';
+import { verifyAuthRequest } from '../../../../src/lib/auth-server.ts';
 import {
   DEFAULT_CHAT_MODEL,
   DEFAULT_ROLE_PRESET_ID,
@@ -18,14 +17,13 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
   try {
-    await getOrCreateUser(decoded.uid, decoded.email ?? '', decoded.name ?? null);
-    const threads = await listThreadsForUid(decoded.uid);
+    const threads = await listThreadsForUserId(authCtx.user.id);
     return NextResponse.json({ threads });
   } catch (error) {
     console.error('GET /api/chat/threads failed:', error);
@@ -35,8 +33,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const decoded = await verifyBearerRequest(req);
-  if (!decoded) {
+  const authCtx = await verifyAuthRequest(req);
+  if (!authCtx) {
     return NextResponse.json({ error: 'Unauthorized: Sign in to continue.' }, { status: 401 });
   }
 
@@ -69,8 +67,7 @@ export async function POST(req: Request) {
   );
 
   try {
-    const user = await getOrCreateUser(decoded.uid, decoded.email ?? '', decoded.name ?? null);
-    const thread = await createThreadForUser(user.id, {
+    const thread = await createThreadForUser(authCtx.user.id, {
       title,
       rolePreset: rawRole,
       systemInstruction,
