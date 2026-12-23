@@ -45,6 +45,9 @@ export function SiteFooter() {
           <Link href="/journal" className="hover:text-[var(--ink)] transition-colors whitespace-nowrap">
             Journal
           </Link>
+          <Link href="/presentation" className="hover:text-[var(--ink)] transition-colors whitespace-nowrap">
+            Presentation
+          </Link>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--ink-muted)]">
