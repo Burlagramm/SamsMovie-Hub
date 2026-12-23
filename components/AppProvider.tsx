@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import { getCurrentSession, logOutDemoUser, type AuthSession } from "@/lib/auth";
 import {
   addToWatchlist,
@@ -17,6 +18,7 @@ import {
   toggleWatchlist,
 } from "@/lib/storage";
 import type { Movie } from "@/lib/types";
+import { auth, firebaseLogOut, signInWithGoogle } from "../src/lib/firebase.ts";
 
 type Theme = "light" | "dark";
 
@@ -39,6 +41,9 @@ interface ThemeContextValue {
   closeSearch: () => void;
   isSearchOpen: boolean;
   session: AuthSession | null;
+  firebaseUser: FirebaseUser | null;
+  firebaseAuthReady: boolean;
+  signInGoogle: () => Promise<FirebaseUser>;
   openAuth: (mode?: "login" | "signup") => void;
   closeAuth: () => void;
   isAuthOpen: boolean;
@@ -65,6 +70,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("dark");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [pendingWatchlistMovie, setPendingWatchlistMovie] = useState<Movie | null>(null);
@@ -120,8 +128,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearToastTimer();
   }, [clearToastTimer]);
 
+  const toFirebaseSession = useCallback((user: FirebaseUser): AuthSession => {
+    const email = user.email ?? "";
+    const fallbackName = email ? email.split("@")[0] : "Member";
+    const displayName = user.displayName || fallbackName;
+    return {
+      id: user.uid,
+      username: fallbackName,
+      displayName,
+      email,
+    };
+  }, []);
+
   const refreshAuth = useCallback(() => {
-    const next = getCurrentSession();
+    const fbUser = firebaseUserRef.current;
+    const next = fbUser ? toFirebaseSession(fbUser) : getCurrentSession();
     setSession((prev) => {
       if (!prev && !next) return prev;
       if (
@@ -136,13 +157,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return next;
     });
-  }, []);
+  }, [toFirebaseSession]);
 
   useEffect(() => {
     const initial = getStoredTheme();
     setThemeState((prev) => (prev === initial ? prev : initial));
     document.documentElement.classList.toggle("dark", initial === "dark");
     refreshAuth();
+  }, [refreshAuth]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      firebaseUserRef.current = user;
+      setFirebaseUser(user);
+      setFirebaseAuthReady(true);
+      refreshAuth();
+    });
+    return () => unsubscribe();
   }, [refreshAuth]);
 
   useEffect(() => {
@@ -220,7 +251,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const requestToggleWatchlist = useCallback(
     (movie: Movie): boolean => {
-      const current = getCurrentSession();
+      const current = firebaseUserRef.current ?? getCurrentSession();
       if (!current) {
         pendingMovieRef.current = movie;
         setPendingWatchlistMovie(movie);
@@ -255,8 +286,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showAddedToast(pending, added ? "Added to Watchlist" : "Already in Watchlist");
   }, [showAddedToast]);
 
+  const signInGoogle = useCallback(async (): Promise<FirebaseUser> => {
+    const credential = await signInWithGoogle();
+    firebaseUserRef.current = credential.user;
+    setFirebaseUser(credential.user);
+    setFirebaseAuthReady(true);
+    refreshAuth();
+    return credential.user;
+  }, [refreshAuth]);
+
   const logOut = useCallback(() => {
     logOutDemoUser();
+    if (firebaseUserRef.current) {
+      firebaseLogOut().catch((err) => {
+        console.error("Sign out error:", err);
+      });
+      firebaseUserRef.current = null;
+      setFirebaseUser(null);
+    }
     setSession(null);
     showToast({
       kind: "info",
@@ -274,6 +321,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       closeSearch,
       isSearchOpen,
       session,
+      firebaseUser,
+      firebaseAuthReady,
+      signInGoogle,
       openAuth,
       closeAuth,
       isAuthOpen,
@@ -299,6 +349,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       closeSearch,
       isSearchOpen,
       session,
+      firebaseUser,
+      firebaseAuthReady,
+      signInGoogle,
       openAuth,
       closeAuth,
       isAuthOpen,

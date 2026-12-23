@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { LogOut, Menu, Moon, Search, Sun, User, X } from "lucide-react";
 import { useState } from "react";
+import { EXPLORE_RESET_EVENT } from "@/lib/searchState";
+import { resetLastExploreUrl } from "@/lib/storage";
 import { useAppContext } from "./AppProvider";
 
 const NAV_ITEMS = [
@@ -12,12 +14,23 @@ const NAV_ITEMS = [
   { href: "/tv", label: "TV Shows" },
   { href: "/explore", label: "Explore" },
   { href: "/news", label: "News" },
+  { href: "/chat", label: "Chat" },
 ];
 
 export function SiteHeader() {
   const pathname = usePathname();
   const { openSearch, session, openAuth, logOut, theme, toggleTheme } = useAppContext();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const handleNavClick = (href: string, e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (href === "/explore") {
+      resetLastExploreUrl();
+      if (pathname === "/explore") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent(EXPLORE_RESET_EVENT));
+      }
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--hairline)] bg-[#f6f5f0]/95 dark:bg-[#070709]/95 transition-colors">
@@ -38,6 +51,7 @@ export function SiteHeader() {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={(e) => handleNavClick(item.href, e)}
                 className={`relative py-1 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] ${
                   active
                     ? "text-[var(--ink)]"
@@ -145,7 +159,10 @@ export function SiteHeader() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setMobileOpen(false)}
+                    onClick={(e) => {
+                      handleNavClick(item.href, e);
+                      setMobileOpen(false);
+                    }}
                     className={`py-2.5 text-sm font-medium transition-colors ${
                       active ? "text-[var(--accent)]" : "text-[var(--ink)]"
                     }`}

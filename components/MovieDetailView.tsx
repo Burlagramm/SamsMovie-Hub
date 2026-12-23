@@ -114,13 +114,36 @@ export function MovieDetailView({ movie }: MovieDetailViewProps) {
   }, [movie.id]);
 
   const handleBack = () => {
+    const hasInAppHistory =
+      typeof window !== "undefined" &&
+      window.history.length > 1 &&
+      (getLastOrigin() === origin ||
+        (Boolean(document.referrer) &&
+          document.referrer.startsWith(window.location.origin)));
+
     if (origin === "search") {
-      openSearch();
+      if (hasInAppHistory) {
+        router.back();
+        window.setTimeout(() => openSearch(), 80);
+      } else {
+        router.push(getLastExploreUrl());
+        window.setTimeout(() => openSearch(), 80);
+      }
       return;
     }
     if (origin === "explore") {
-      router.push(getLastExploreUrl());
+      if (hasInAppHistory) {
+        router.back();
+      } else {
+        router.push(getLastExploreUrl());
+      }
       return;
+    }
+    if (origin === "archive" || origin === "movies" || origin === "tv") {
+      if (hasInAppHistory) {
+        router.back();
+        return;
+      }
     }
     const meta = BACK_META[origin];
     if (meta) {

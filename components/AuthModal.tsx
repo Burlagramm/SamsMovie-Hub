@@ -13,6 +13,7 @@ export function AuthModal() {
     authMode,
     setAuthMode,
     refreshAuth,
+    signInGoogle,
     pendingWatchlistMovie,
     completePendingWatchlist,
   } = useAppContext();
@@ -22,6 +23,28 @@ export function AuthModal() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      await signInGoogle();
+      completePendingWatchlist();
+      closeAuth();
+    } catch (err) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        return;
+      }
+      setError("Could not complete Google sign-in. Please try again.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   useEffect(() => {
     setError((prev) => (prev === null ? prev : null));
@@ -110,6 +133,43 @@ export function AuthModal() {
             )}
 
             <div className="px-6 pt-5">
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={googleLoading || submitting}
+                className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-[var(--hairline)] bg-[var(--canvas)] px-4 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink-muted)] disabled:opacity-50 cursor-pointer"
+              >
+                {googleLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.1A12 12 0 0 0 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.01-3.1Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4.01 3.1C6.23 6.87 8.88 4.76 12 4.76Z"
+                    />
+                  </svg>
+                )}
+                <span>Continue with Google</span>
+              </button>
+
+              <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <span className="h-px flex-1 bg-[var(--hairline)]" />
+                <span>or</span>
+                <span className="h-px flex-1 bg-[var(--hairline)]" />
+              </div>
+
               <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--canvas)] p-1">
                 <button
                   type="button"

@@ -4,15 +4,31 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUpRight, Film, Loader2, Search, User, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Film, Loader2, Search, User, X } from "lucide-react";
 import { useAppContext } from "./AppProvider";
 import {
   deduplicateMovies,
   extractMatchedPeople,
   rankAndFilterMovies,
 } from "@/lib/searchRanking";
-import { setLastOrigin } from "@/lib/storage";
+import {
+  createSearchResultCache,
+  normalizeQuery,
+  shouldCommitResponse,
+} from "@/lib/searchState";
+import { setLastExploreUrl, setLastOrigin } from "@/lib/storage";
 import type { CatalogResponse, MatchedPerson, Movie } from "@/lib/types";
+
+interface CachedOverlayResult {
+  results: Movie[];
+  matchedPeople: MatchedPerson[];
+  source: "tmdb" | "curated";
+}
+
+const overlaySearchCache = createSearchResultCache<CachedOverlayResult>({
+  maxEntries: 50,
+  ttlMs: 5 * 60 * 1000,
+});
 
 export function SearchOverlay() {
   const { isSearchOpen, closeSearch } = useAppContext();
@@ -23,30 +39,59 @@ export function SearchOverlay() {
   const catalogPoolRef = useRef<Movie[]>([]);
   const [source, setSource] = useState<"tmdb" | "curated">("curated");
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [settledQuery, setSettledQuery] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const debounceRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
 
   const runSearch = useCallback(async (rawQuery: string) => {
+    const trimmed = normalizeQuery(rawQuery);
+    const cacheKey = trimmed.toLowerCase() || "__default__";
+
+    const cached = overlaySearchCache.get(cacheKey);
+    if (cached) {
+      abortRef.current?.abort();
+      requestIdRef.current += 1;
+      setResults(cached.results);
+      setMatchedPeople(cached.matchedPeople);
+      setSource(cached.source);
+      setErrorMessage(null);
+      setLoading(false);
+      setSettledQuery(trimmed);
+      return;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const reqId = ++requestIdRef.current;
 
-    const trimmed = rawQuery.trim();
     setLoading(true);
+    setErrorMessage(null);
     try {
       const res = await fetch(
         `/api/tmdb/search?q=${encodeURIComponent(trimmed)}`,
         { signal: controller.signal }
       );
-      if (!res.ok) return;
+      if (!res.ok) {
+        throw new Error(`Search failed (${res.status})`);
+      }
       const data: CatalogResponse = await res.json();
+
+      if (!shouldCommitResponse(reqId, requestIdRef.current, controller.signal.aborted)) {
+        return;
+      }
+
+      let nextResults: Movie[];
+      let nextPeople: MatchedPerson[];
 
       if (!trimmed) {
         const deduped = deduplicateMovies(data.results);
         catalogPoolRef.current = deduped;
-        setResults(deduped.slice(0, 10));
-        setMatchedPeople([]);
+        nextResults = deduped.slice(0, 10);
+        nextPeople = [];
       } else {
         // Merge with current catalog pool if sparse / single-letter query; preserves credit match metadata
         const merged =
@@ -54,22 +99,41 @@ export function SearchOverlay() {
             ? deduplicateMovies([...data.results, ...catalogPoolRef.current])
             : deduplicateMovies(data.results);
         const ranked = rankAndFilterMovies(merged, trimmed);
-        setResults(ranked.slice(0, 12));
-        setMatchedPeople(
+        nextResults = ranked.slice(0, 12);
+        nextPeople =
           data.matchedPeople && data.matchedPeople.length > 0
             ? data.matchedPeople
-            : extractMatchedPeople(ranked, trimmed)
-        );
+            : extractMatchedPeople(ranked, trimmed);
       }
+
+      overlaySearchCache.set(
+        cacheKey,
+        { results: nextResults, matchedPeople: nextPeople, source: data.source },
+        nextResults.length > 0 || nextPeople.length > 0
+      );
+
+      setResults(nextResults);
+      setMatchedPeople(nextPeople);
       setSource(data.source);
+      setErrorMessage(null);
+      setSettledQuery(trimmed);
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        const fallback = rankAndFilterMovies(catalogPoolRef.current, trimmed);
+      if ((err as Error).name === "AbortError") return;
+      if (!shouldCommitResponse(reqId, requestIdRef.current, controller.signal.aborted)) {
+        return;
+      }
+      const fallback = trimmed ? rankAndFilterMovies(catalogPoolRef.current, trimmed) : [];
+      if (fallback.length > 0) {
         setResults(fallback.slice(0, 12));
-        setMatchedPeople(trimmed ? extractMatchedPeople(fallback, trimmed) : []);
+        setMatchedPeople(extractMatchedPeople(fallback, trimmed));
+        setErrorMessage(null);
+        setSettledQuery(trimmed);
+      } else {
+        // Preserve existing valid results and show non-destructive error instead of false "No results"
+        setErrorMessage("Search is temporarily unavailable. Try again in a moment.");
       }
     } finally {
-      if (!controller.signal.aborted) {
+      if (shouldCommitResponse(reqId, requestIdRef.current, controller.signal.aborted)) {
         setLoading(false);
       }
     }
@@ -93,9 +157,17 @@ export function SearchOverlay() {
     };
   }, [query, isSearchOpen, runSearch]);
 
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const navigateToExplore = (raw: string) => {
-    const trimmed = raw.trim();
+    const trimmed = normalizeQuery(raw);
     const target = trimmed ? `/explore?q=${encodeURIComponent(trimmed)}` : "/explore";
+    setLastExploreUrl(target);
     closeSearch();
     router.push(target);
   };
@@ -109,6 +181,7 @@ export function SearchOverlay() {
   const handleClear = () => {
     setQuery("");
     setMatchedPeople([]);
+    setErrorMessage(null);
     inputRef.current?.focus();
   };
 
@@ -121,7 +194,14 @@ export function SearchOverlay() {
     navigateToExplore(query);
   };
 
-  const showEmpty = !loading && results.length === 0 && matchedPeople.length === 0;
+  const trimmedQuery = normalizeQuery(query);
+  const isPending = loading || settledQuery !== trimmedQuery;
+  const showEmpty =
+    !isPending &&
+    !errorMessage &&
+    settledQuery === trimmedQuery &&
+    results.length === 0 &&
+    matchedPeople.length === 0;
 
   return (
     <AnimatePresence>
@@ -154,12 +234,15 @@ export function SearchOverlay() {
                 ref={inputRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setErrorMessage(null);
+                }}
                 placeholder="Search title, director, actor, or genre..."
                 aria-label="Search movies, shows, and people"
                 className="w-full bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
               />
-              {loading && (
+              {isPending && (
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-muted)] shrink-0" />
               )}
               {query && (
@@ -181,8 +264,22 @@ export function SearchOverlay() {
               </button>
             </form>
 
+            {errorMessage && (
+              <div className="flex items-center gap-2 border-b border-[var(--hairline)] bg-[var(--canvas)] px-5 py-2.5 text-xs text-[var(--ink-muted)]">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span className="flex-1">{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => void runSearch(query)}
+                  className="cursor-pointer font-medium text-[var(--ink)] hover:text-[var(--accent)]"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
             <div className="max-h-[60vh] overflow-y-auto p-3">
-              {loading && results.length === 0 && matchedPeople.length === 0 ? (
+              {isPending && results.length === 0 && matchedPeople.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-[var(--ink-muted)]">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>Searching catalog and credits...</span>
@@ -201,8 +298,8 @@ export function SearchOverlay() {
                   </button>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {query.trim() && matchedPeople.length > 0 && (
+                <div className={`space-y-3 transition-opacity ${isPending ? "opacity-70" : "opacity-100"}`}>
+                  {trimmedQuery && matchedPeople.length > 0 && (
                     <div className="border-b border-[var(--hairline)] px-2 pb-3">
                       <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                         People
