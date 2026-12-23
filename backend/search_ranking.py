@@ -1,6 +1,7 @@
+import math
 import re
 import unicodedata
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple, Optional
 
 GENRE_ALIASES: Dict[str, List[str]] = {
     "action": ["action", "aksiyon"],
@@ -17,14 +18,7 @@ GENRE_ALIASES: Dict[str, List[str]] = {
     "music": ["music", "muzik", "müzik"],
     "mystery": ["mystery", "gizem"],
     "romance": ["romance", "romantik", "ask", "aşk"],
-    "sci-fi": [
-        "sci-fi",
-        "scifi",
-        "science fiction",
-        "bilim kurgu",
-        "bilimkurgu",
-        "bilim",
-    ],
+    "sci-fi": ["sci-fi", "scifi", "science fiction", "bilim kurgu", "bilimkurgu", "bilim"],
     "thriller": ["thriller", "gerilim"],
     "war": ["war", "savas", "savaş"],
     "western": ["western", "kovboy"],
@@ -32,291 +26,190 @@ GENRE_ALIASES: Dict[str, List[str]] = {
     "architecture": ["architecture", "mimari", "mimarlik", "mimarlık"],
 }
 
+MATCH_TYPE_PRIORITY = {"title": 0, "metadata": 1, "director": 2, "cast": 3, "crew": 4}
+SCORE = {"director": 25.0, "crew": 10.0, "vote": 20.0, "popularity": 10.0, "rating": 1.5}
 
 def fold_text(value: str) -> str:
     if not value:
         return ""
-    lowered = value.lower().replace("ı", "i")
-    normalized = unicodedata.normalize("NFD", lowered)
+    normalized = unicodedata.normalize("NFD", value.lower().replace("ı", "i"))
     stripped = "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
     return re.sub(r"\s+", " ", stripped).strip()
 
+# Sabit olduğu için bir kere hesapla, her aramada tekrar fold etme
+FOLDED_ALIASES = {c: [fold_text(a) for a in aliases] for c, aliases in GENRE_ALIASES.items()}
 
 def normalize_genre_query(raw_query: str) -> List[str]:
     q = fold_text(raw_query)
     if not q:
         return []
-
-    matched: List[str] = []
-    seen: Set[str] = set()
-    is_single_char = len(q) == 1
-    max_single_char_expansions = 2
-
-    for canonical, aliases in GENRE_ALIASES.items():
-        folded_aliases = [fold_text(a) for a in aliases]
-        canonical_folded = fold_text(canonical)
-        exact = any(a == q or canonical_folded == q for a in folded_aliases)
-        prefix = any(a.startswith(q) for a in folded_aliases)
-        sub = (not is_single_char) and any(q in a for a in folded_aliases)
-
-        if (exact or prefix or sub) and canonical not in seen:
+    matched = []
+    for canonical, aliases in FOLDED_ALIASES.items():
+        hit = any(a == q or a.startswith(q) or (len(q) > 1 and q in a) for a in aliases)
+        if hit:
             matched.append(canonical)
-            seen.add(canonical)
-            if is_single_char and len(matched) >= max_single_char_expansions:
+            if len(q) == 1 and len(matched) >= 2:  # tek harfte patlamasın
                 break
-
     return matched
 
-
-def movie_matches_normalized_genres(movie: dict, target_canonicals: List[str]) -> bool:
-    if not target_canonicals:
+def movie_matches_normalized_genres(movie: dict, targets: List[str]) -> bool:
+    if not targets:
         return False
-    movie_genres = [fold_text(g) for g in movie.get("genres", [])]
-    movie_categories = [fold_text(c) for c in movie.get("categories", [])]
-
-    for canonical in target_canonicals:
-        aliases = [fold_text(a) for a in GENRE_ALIASES.get(canonical, [canonical])]
-        for mg in movie_genres:
-            if any(mg == alias or alias in mg or mg in alias for alias in aliases):
-                return True
-        for mc in movie_categories:
-            if canonical in mc or any(alias in mc for alias in aliases):
-                return True
+    genres = [fold_text(g) for g in movie.get("genres", [])]
+    categories = [fold_text(c) for c in movie.get("categories", [])]
+    for canonical in targets:
+        aliases = FOLDED_ALIASES.get(canonical, [canonical])
+        if any(mg == a or a in mg or mg in a for mg in genres for a in aliases):
+            return True
+        if any(canonical in mc or a in mc for mc in categories for a in aliases):
+            return True
     return False
-
 
 def movie_matches_genre_label(movie: dict, selected_genre: str) -> bool:
     clean = fold_text(selected_genre)
     if not clean or clean in ("all", "tumu"):
         return True
-    targets = normalize_genre_query(selected_genre)
-    if targets and movie_matches_normalized_genres(movie, targets):
-        return True
-    return any(clean in fold_text(g) for g in movie.get("genres", []))
+    return movie_matches_normalized_genres(movie, normalize_genre_query(selected_genre)) or \
+        any(clean in fold_text(g) for g in movie.get("genres", []))
 
-
-MATCH_TYPE_PRIORITY: Dict[str, int] = {
-    "title": 0,
-    "metadata": 1,
-    "director": 2,
-    "cast": 3,
-    "crew": 4,
-}
-
-
-def _parse_year(year_val: object) -> int:
-    match = re.search(r"\d{4}", str(year_val or ""))
-    return int(match.group(0)) if match else 0
-
-
-def matches_person_query(person_name: str, folded_query: str) -> bool:
+def matches_person_query(person_name: str, q: str) -> bool:
     name = fold_text(person_name)
-    if not name or not folded_query:
+    if not name or not q:
         return False
-    if len(folded_query) == 1:
-        return any(tok.startswith(folded_query) for tok in name.split())
-    if folded_query in name:
+    if len(q) == 1:
+        return any(tok.startswith(q) for tok in name.split())
+    if q in name:
         return True
-    q_tokens = folded_query.split()
-    if len(q_tokens) > 1:
-        n_tokens = name.split()
-        return all(any(nt.startswith(qt) for nt in n_tokens) for qt in q_tokens)
-    return False
+    # "christopher nol" gibi kısmi çok kelimeli arama
+    return all(any(nt.startswith(qt) for nt in name.split()) for qt in q.split())
 
-
-def format_credit_label(role: str, person_name: str, media_type: str = "movie") -> str:
-    clean = person_name.strip()
-    if not clean:
+def format_credit_label(role: str, name: str, media_type: str = "movie") -> str:
+    name = name.strip()
+    if not name:
         return ""
     if role == "director":
-        return f"Created by {clean}" if media_type == "tv" else f"Directed by {clean}"
-    if role == "cast":
-        return f"Starring {clean}"
-    return f"Crew: {clean}"
+        return f"Created by {name}" if media_type == "tv" else f"Directed by {name}"
+    return f"Starring {name}" if role == "cast" else f"Crew: {name}"
 
+def iter_credits(movie: dict):
+    """Director -> cast -> crew gezme işi tek yerde."""
+    if movie.get("director"):
+        yield "director", str(movie["director"]), 0
+    for i, name in enumerate(movie.get("castNames") or []):
+        yield "cast", str(name), i
+    for name in movie.get("crewNames") or []:
+        yield "crew", str(name), None
 
-def _movie_dedup_key(movie: dict) -> str:
-    media_prefix = "tv" if movie.get("mediaType") == "tv" else "tmdb"
-    tmdb_id = movie.get("tmdbId")
-    if tmdb_id is not None:
-        return f"{media_prefix}-{tmdb_id}"
-    return str(movie.get("id", "")).lower()
-
+def _dedup_key(movie: dict) -> str:
+    prefix = "tv" if movie.get("mediaType") == "tv" else "tmdb"
+    return f"{prefix}-{movie['tmdbId']}" if movie.get("tmdbId") is not None \
+        else str(movie.get("id", "")).lower()
 
 def deduplicate_movies(movies: List[dict]) -> List[dict]:
     by_key: Dict[str, dict] = {}
     for movie in movies:
-        key = _movie_dedup_key(movie)
+        key = _dedup_key(movie)
         if not key:
             continue
-        existing = by_key.get(key)
-        if not existing:
+        old = by_key.get(key)
+        if not old:
             by_key[key] = dict(movie)
             continue
 
-        e_rank = MATCH_TYPE_PRIORITY.get(str(existing.get("matchType") or ""), 99)
-        i_rank = MATCH_TYPE_PRIORITY.get(str(movie.get("matchType") or ""), 99)
-        prefer_incoming = i_rank < e_rank or (
-            i_rank == e_rank and bool(movie.get("matchLabel")) and not existing.get("matchLabel")
-        )
-        merged = {**existing, **movie}
-        merged["director"] = movie.get("director") or existing.get("director") or ""
-        merged["castNames"] = (
-            movie.get("castNames")
-            if len(movie.get("castNames") or []) >= len(existing.get("castNames") or [])
-            else existing.get("castNames") or []
-        )
-        merged["crewNames"] = (
-            movie.get("crewNames")
-            if len(movie.get("crewNames") or []) >= len(existing.get("crewNames") or [])
-            else existing.get("crewNames") or []
-        )
-        merged["tags"] = movie.get("tags") or existing.get("tags") or []
-        merged["posterUrl"] = movie.get("posterUrl") or existing.get("posterUrl")
-        merged["backdropUrl"] = movie.get("backdropUrl") or existing.get("backdropUrl")
-        merged["popularity"] = max(float(movie.get("popularity") or 0), float(existing.get("popularity") or 0)) or None
-        e_bill, i_bill = existing.get("billingOrder"), movie.get("billingOrder")
-        if e_bill is not None and i_bill is not None:
-            merged["billingOrder"] = min(e_bill, i_bill)
-        else:
-            merged["billingOrder"] = i_bill if i_bill is not None else e_bill
-        merged["matchType"] = movie.get("matchType") if prefer_incoming else existing.get("matchType")
-        merged["matchLabel"] = movie.get("matchLabel") if prefer_incoming else existing.get("matchLabel")
+        # Daha önemli eşleşme kazansın: title > metadata > director > cast > crew
+        old_rank = MATCH_TYPE_PRIORITY.get(old.get("matchType") or "", 99)
+        new_rank = MATCH_TYPE_PRIORITY.get(movie.get("matchType") or "", 99)
+        prefer_new = new_rank < old_rank or (
+            new_rank == old_rank and movie.get("matchLabel") and not old.get("matchLabel"))
+
+        merged = {**old, **movie}
+        for field in ("director", "tags", "posterUrl", "backdropUrl"):
+            merged[field] = movie.get(field) or old.get(field)
+        for field in ("castNames", "crewNames"):  # uzun liste kazansın
+            merged[field] = max(old.get(field) or [], movie.get(field) or [], key=len)
+        merged["popularity"] = max(float(old.get("popularity") or 0),
+                                    float(movie.get("popularity") or 0)) or None
+        bills = [b for b in (old.get("billingOrder"), movie.get("billingOrder")) if b is not None]
+        merged["billingOrder"] = min(bills) if bills else None
+        winner = movie if prefer_new else old
+        merged["matchType"], merged["matchLabel"] = winner.get("matchType"), winner.get("matchLabel")
         by_key[key] = merged
     return list(by_key.values())
 
-
-def _find_credit_match(movie: dict, folded_query: str):
-    media_type = str(movie.get("mediaType") or "movie")
-    director = str(movie.get("director") or "")
-    if director and matches_person_query(director, folded_query):
-        return ("director", format_credit_label("director", director, media_type), 0)
-
+def _find_credit_match(movie: dict, q: str) -> Optional[Tuple[str, str, Optional[int]]]:
+    for role, name, billing in iter_credits(movie):
+        if matches_person_query(name, q):
+            return role, format_credit_label(role, name, movie.get("mediaType") or "movie"), billing
     mt = movie.get("matchType")
-    if mt in ("director", "cast", "crew"):
-        return (mt, str(movie.get("matchLabel") or ""), movie.get("billingOrder"))
-
-    for idx, name in enumerate(movie.get("castNames") or []):
-        if matches_person_query(str(name), folded_query):
-            return ("cast", format_credit_label("cast", str(name), media_type), idx)
-
-    for name in movie.get("crewNames") or []:
-        if matches_person_query(str(name), folded_query):
-            return ("crew", format_credit_label("crew", str(name), media_type), None)
-
-    return None
-
+    return (mt, movie.get("matchLabel") or "", movie.get("billingOrder")) \
+        if mt in ("director", "cast", "crew") else None
 
 def extract_matched_people(movies: List[dict], raw_query: str) -> List[dict]:
     q = fold_text(raw_query)
     if not q:
         return []
-    people: Dict[str, dict] = {}
-    seen_movies: Dict[str, Set[str]] = {}
-
-    def add(name: str, dept: str, movie_key: str):
-        clean = name.strip()
-        if not clean or not matches_person_query(clean, q):
-            return
-        key = fold_text(clean)
-        if key not in people:
-            people[key] = {
-                "id": f"person-{key.replace(' ', '-')}",
-                "name": clean,
-                "knownForDepartment": dept,
-                "profileUrl": None,
-                "creditCount": 1,
-            }
-            seen_movies[key] = {movie_key}
-            return
-        if movie_key not in seen_movies[key]:
-            seen_movies[key].add(movie_key)
-            people[key]["creditCount"] += 1
-        if dept == "Directing" and people[key]["knownForDepartment"] != "Directing":
-            people[key]["knownForDepartment"] = dept
+    people, seen = {}, {}
+    dept = {"director": "Directing", "cast": "Acting", "crew": "Crew"}
 
     for movie in movies:
-        mk = _movie_dedup_key(movie)
-        if movie.get("director"):
-            add(str(movie["director"]), "Directing", mk)
-        for cn in movie.get("castNames") or []:
-            add(str(cn), "Acting", mk)
-        for crn in movie.get("crewNames") or []:
-            add(str(crn), "Crew", mk)
+        mk = _dedup_key(movie)
+        for role, name, _ in iter_credits(movie):
+            if not matches_person_query(name, q):
+                continue
+            key = fold_text(name)
+            person = people.setdefault(key, {
+                "id": f"person-{key.replace(' ', '-')}", "name": name.strip(),
+                "knownForDepartment": dept[role], "profileUrl": None, "creditCount": 0})
+            if mk not in seen.setdefault(key, set()):
+                seen[key].add(mk)
+                person["creditCount"] += 1
+            if role == "director":
+                person["knownForDepartment"] = "Directing"
 
-    return sorted(
-        people.values(),
-        key=lambda p: (-p["creditCount"], 0 if fold_text(p["name"]).startswith(q) else 1, p["name"].lower()),
+    return sorted(people.values(), key=lambda p: (
+        -p["creditCount"], not fold_text(p["name"]).startswith(q), p["name"].lower()))
+
+def _credit_score(m: dict) -> float:
+    bill = m.get("billingOrder")
+    return (
+        SCORE.get(m.get("matchType"), 0.0)
+        + math.log10(max(1, int(m.get("voteCount") or 0)) + 1) * SCORE["vote"]
+        + min(25.0, math.log10(max(1.0, float(m.get("popularity") or 0)) + 1) * SCORE["popularity"])
+        + (max(0, 10 - int(bill)) if bill is not None else 0)
+        + float(m.get("rating") or 0) * SCORE["rating"]
     )
 
-
 def rank_and_filter_movies(movies: List[dict], raw_query: str) -> List[dict]:
-    """
-    Ranks non-empty search queries strictly in two tiers:
-      - Tier 1: Title prefix > title substring > metadata (genre/tags/overview/tagline)
-      - Tier 2: Credit matches (director / cast / crew), ordered by popularity, rating, billing order, release year
-    """
-    deduped = deduplicate_movies(movies)
-    q = fold_text(raw_query)
+    deduped, q = deduplicate_movies(movies), fold_text(raw_query)
     if not q:
         return deduped
 
-    is_single_char = len(q) == 1
-    matched_genres = normalize_genre_query(raw_query)
-
-    tier1_prefix: List[dict] = []
-    tier1_contains: List[dict] = []
-    tier1_meta: List[dict] = []
-    tier2_credits: List[dict] = []
+    single, genres = len(q) == 1, normalize_genre_query(raw_query)
+    prefix, contains, meta, credits = [], [], [], []
 
     for movie in deduped:
-        title = fold_text(movie.get("title", ""))
-        original_title = fold_text(movie.get("originalTitle") or "")
-
-        if title.startswith(q) or (original_title and original_title.startswith(q)):
-            tier1_prefix.append({**movie, "matchType": "title", "matchLabel": None})
-            continue
-
-        if q in title or (original_title and q in original_title):
-            tier1_contains.append({**movie, "matchType": "title", "matchLabel": None})
-            continue
-
-        overview_hit = (not is_single_char) and (q in fold_text(str(movie.get("overview") or "")))
-        tagline_hit = (not is_single_char) and (q in fold_text(str(movie.get("tagline") or "")))
-        tag_hit = (not is_single_char) and any(q in fold_text(str(t)) for t in (movie.get("tags") or []))
-        genre_hit = movie_matches_normalized_genres(movie, matched_genres)
-
-        if genre_hit or tag_hit or overview_hit or tagline_hit:
-            if (not is_single_char) or len(tier1_meta) < 6:
-                tier1_meta.append({**movie, "matchType": "metadata", "matchLabel": None})
-            continue
-
-        credit = _find_credit_match(movie, q)
-        if credit:
+        titles = [fold_text(movie.get("title", "")), fold_text(movie.get("originalTitle") or "")]
+        if any(t.startswith(q) for t in titles if t):
+            prefix.append({**movie, "matchType": "title", "matchLabel": None})
+        elif any(q in t for t in titles if t):
+            contains.append({**movie, "matchType": "title", "matchLabel": None})
+        elif movie_matches_normalized_genres(movie, genres) or (not single and (
+                q in fold_text(str(movie.get("overview") or ""))
+                or q in fold_text(str(movie.get("tagline") or ""))
+                or any(q in fold_text(str(t)) for t in movie.get("tags") or []))):
+            if not single or len(meta) < 6:
+                meta.append({**movie, "matchType": "metadata", "matchLabel": None})
+        elif credit := _find_credit_match(movie, q):
             role, label, billing = credit
-            tier2_credits.append({
-                **movie,
-                "matchType": role,
-                "matchLabel": label or movie.get("matchLabel"),
-                "billingOrder": billing if billing is not None else movie.get("billingOrder"),
-            })
+            credits.append({**movie, "matchType": role,
+                            "matchLabel": label or movie.get("matchLabel"),
+                            "billingOrder": billing if billing is not None else movie.get("billingOrder")})
 
-    import math
-
-    sort_key = lambda m: (-float(m.get("rating", 0.0)), str(m.get("title", "")).lower())
-
-    def credit_sort_key(m: dict):
-        mt = m.get("matchType")
-        role_boost = 25.0 if mt == "director" else (10.0 if mt == "crew" else 0.0)
-        vote_boost = math.log10(max(1, int(m.get("voteCount") or 0)) + 1) * 20.0
-        pop_boost = min(25.0, math.log10(max(1.0, float(m.get("popularity") or 0.0)) + 1) * 10.0)
-        bill = m.get("billingOrder")
-        bill_boost = max(0, 10 - int(bill)) if bill is not None else 0
-        score = role_boost + vote_boost + pop_boost + bill_boost + float(m.get("rating", 0.0)) * 1.5
-        return (-round(score, 2), -_parse_year(m.get("year")), str(m.get("title", "")).lower())
-    tier1_prefix.sort(key=sort_key)
-    tier1_contains.sort(key=sort_key)
-    tier1_meta.sort(key=sort_key)
-    tier2_credits.sort(key=credit_sort_key)
-
-    return [*tier1_prefix, *tier1_contains, *tier1_meta, *tier2_credits]
+    by_rating = lambda m: (-float(m.get("rating") or 0), str(m.get("title", "")).lower())
+    for tier in (prefix, contains, meta):
+        tier.sort(key=by_rating)
+    credits.sort(key=lambda m: (-round(_credit_score(m), 2),
+                                -int(re.search(r"\d{4}", str(m.get("year") or "")).group(0))
+                                if re.search(r"\d{4}", str(m.get("year") or "")) else 0,
+                                str(m.get("title", "")).lower()))
+    return [*prefix, *contains, *meta, *credits]
